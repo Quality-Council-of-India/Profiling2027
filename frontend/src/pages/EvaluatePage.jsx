@@ -11,9 +11,13 @@ import {
   RATING_SCALE,
   TRAJECTORY_OPTIONS,
   MAX_TAGS_PER_CATEGORY,
+  NOTHING_TO_ADD_SUGGESTIONS,
+  NOTHING_TO_ADD_TRIGGER_WORDS,
+  WEAKNESS_TAG_STARTERS,
   NAV,
   ACCENT,
 } from "../utils/constants.js";
+import { tokenizeSuggestion, isNonSubstantive } from "../utils/suggestionQuality.js";
 
 const DEFAULT_RATINGS = Object.fromEntries(PARAM_FIELDS.map((p) => [p.key, 4]));
 
@@ -55,6 +59,8 @@ export default function EvaluatePage() {
   const [noneStrengthSelected, setNoneStrengthSelected] = useState(false);
   const [noneWeaknessSelected, setNoneWeaknessSelected] = useState(false);
   const [improvementSuggestion, setImprovementSuggestion] = useState("");
+  const [suggestionFocused, setSuggestionFocused] = useState(false);
+  const [showJunkConfirm, setShowJunkConfirm] = useState(false);
   const [trajectory, setTrajectory] = useState("");
   const [submitted, setSubmitted] = useState(false);
 
@@ -116,6 +122,31 @@ export default function EvaluatePage() {
     () => (week ? seededShuffle(WEAKNESS_TAGS, week.week_number + 1000) : WEAKNESS_TAGS),
     [week]
   );
+
+  // Type-ahead suggestions for the Improvement Suggestion box — only ever
+  // computed (and shown) once the user has typed something; see the render
+  // below. Two sources: the fixed "nothing to add" phrases (triggered either
+  // by their own text or by a short synonym like "na"/"none"/"no"), and a
+  // sentence-starter per currently-selected Weakness tag (deliberately left
+  // incomplete — see WEAKNESS_TAG_STARTERS — so picking one still requires
+  // adding the specific detail the tag alone doesn't have). Matching is a
+  // plain substring check, not "starts with", so typing a word from
+  // anywhere in a phrase still finds it.
+  const suggestionMatches = useMemo(() => {
+    const typed = improvementSuggestion.trim().toLowerCase();
+    if (!typed) return [];
+    const results = [];
+    const nothingTriggered =
+      NOTHING_TO_ADD_TRIGGER_WORDS.some((w) => w.startsWith(typed) || typed.startsWith(w)) ||
+      NOTHING_TO_ADD_SUGGESTIONS.some((p) => p.toLowerCase().includes(typed));
+    if (nothingTriggered) results.push(...NOTHING_TO_ADD_SUGGESTIONS);
+    for (const tag of selectedWeaknesses) {
+      const starter = WEAKNESS_TAG_STARTERS[tag];
+      if (starter && starter.toLowerCase().includes(typed)) results.push(starter);
+    }
+    return [...new Set(results)].slice(0, 6);
+  }, [improvementSuggestion, selectedWeaknesses]);
+  const showSuggestionDropdown = suggestionFocused && suggestionMatches.length > 0;
 
   const [showMismatchConfirm, setShowMismatchConfirm] = useState(false);
   const [pendingEvaluateeId, setPendingEvaluateeId] = useState(null);
@@ -215,6 +246,20 @@ export default function EvaluatePage() {
     };
   }
 
+  // Soft, non-blocking: "nothing to add" is a genuinely common honest
+  // answer (see NOTHING_TO_ADD_SUGGESTIONS), so this only confirms, never
+  // forces a rewrite.
+  const suggestionLooksJunk = isNonSubstantive(tokenizeSuggestion(improvementSuggestion));
+
+  function proceedPastJunkCheck(evaluateeId) {
+    if (trajectoryMismatch) {
+      setPendingEvaluateeId(evaluateeId);
+      setShowMismatchConfirm(true);
+      return;
+    }
+    submitMutation.mutate(buildPayload(evaluateeId));
+  }
+
   function handleSubmit() {
     if (!week) return;
     const evaluateeId = evalType === "self" ? user.id : Number(selectedPeerId);
@@ -226,13 +271,18 @@ export default function EvaluatePage() {
       return;
     }
 
-    if (trajectoryMismatch) {
+    if (suggestionLooksJunk) {
       setPendingEvaluateeId(evaluateeId);
-      setShowMismatchConfirm(true);
+      setShowJunkConfirm(true);
       return;
     }
 
-    submitMutation.mutate(buildPayload(evaluateeId));
+    proceedPastJunkCheck(evaluateeId);
+  }
+
+  function confirmJunkAndContinue() {
+    setShowJunkConfirm(false);
+    proceedPastJunkCheck(pendingEvaluateeId);
   }
 
   function confirmMismatchAndSubmit() {
@@ -529,13 +579,35 @@ export default function EvaluatePage() {
             What is the single most impactful action {evalType === "self" ? "you" : "this person"} could take to improve?
           </p>
           <p className="text-xs text-slate-400 mb-2">Required. One concrete, specific suggestion.</p>
-          <textarea
-            rows={2}
-            value={improvementSuggestion}
-            onChange={(e) => setImprovementSuggestion(e.target.value)}
-            placeholder="Share one concrete, specific suggestion..."
-            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent transition-standard resize-none"
-          />
+          <div className="relative">
+            <textarea
+              rows={2}
+              value={improvementSuggestion}
+              onChange={(e) => setImprovementSuggestion(e.target.value)}
+              onFocus={() => setSuggestionFocused(true)}
+              onBlur={() => setTimeout(() => setSuggestionFocused(false), 150)}
+              placeholder="Share one concrete, specific suggestion..."
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent transition-standard resize-none"
+            />
+            {showSuggestionDropdown && (
+              <div className="absolute z-10 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-md overflow-hidden">
+                {suggestionMatches.map((text) => (
+                  <button
+                    key={text}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setImprovementSuggestion(text);
+                      setSuggestionFocused(false);
+                    }}
+                    className="block w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50 border-b border-slate-100 last:border-b-0 transition-standard"
+                  >
+                    {text}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {needsTrajectory && (
@@ -581,6 +653,36 @@ export default function EvaluatePage() {
         )}
         {submitMutation.isPending ? "Submitting…" : "Submit Evaluation"}
       </button>
+
+      {showJunkConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <Card className="max-w-sm w-full p-6 text-center animate-[fadeIn_0.15s_ease]">
+            <div className="w-12 h-12 rounded-full bg-amber-100 flex items-center justify-center mx-auto mb-3 text-2xl">
+              ⚠️
+            </div>
+            <h2 className="text-sm font-semibold text-slate-800 mb-2">Not much detail in that suggestion</h2>
+            <p className="text-sm text-slate-600 mb-5">
+              Your improvement suggestion doesn't look like it has much detail. That's fine if there's genuinely
+              nothing to flag this week — otherwise, you might want to add a bit more.
+            </p>
+            <div className="flex gap-2 justify-center">
+              <button
+                onClick={() => setShowJunkConfirm(false)}
+                className="px-4 py-2 rounded-lg text-sm font-medium border border-slate-300 text-slate-600 hover:bg-slate-50 transition-standard"
+              >
+                Let me edit it
+              </button>
+              <button
+                onClick={confirmJunkAndContinue}
+                className="px-4 py-2 rounded-lg text-sm font-medium text-white transition-standard hover:shadow-md"
+                style={{ background: ACCENT }}
+              >
+                Submit anyway
+              </button>
+            </div>
+          </Card>
+        </div>
+      )}
 
       {showMismatchConfirm && trajectoryMismatch && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">

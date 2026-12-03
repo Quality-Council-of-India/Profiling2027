@@ -529,6 +529,48 @@ export function tokenizeSuggestion(text) {
   return tokens;
 }
 
+// Edit distance <=1 away from a known non-substantive word — catches the
+// common real typos of "nothing to add" style answers ("Nothjng", "Nothng",
+// "Naa") without trying to build a general spell-checker. Only ever checked
+// against NON_SUBSTANTIVE_WORDS (a short, curated list), never against
+// SUGGESTION_STOPWORDS or real content words, to keep the false-positive
+// risk low.
+function withinEditDistanceOne(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  if (a === b) return true;
+  const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a];
+  if (shorter.length === longer.length) {
+    let diffs = 0;
+    for (let i = 0; i < shorter.length; i++) if (shorter[i] !== longer[i]) diffs++;
+    return diffs <= 1;
+  }
+  // longer has exactly one extra character — check it's a single insertion.
+  let i = 0;
+  let j = 0;
+  let skipped = false;
+  while (i < shorter.length && j < longer.length) {
+    if (shorter[i] === longer[j]) {
+      i++;
+      j++;
+    } else if (!skipped) {
+      skipped = true;
+      j++;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+// A "word" with no vowel-ish letter at all, past the usual length-3 filter,
+// is virtually never real English content in this context — either a filler
+// interjection ("Hmm", "Mmm") or keyboard mashing ("bbbcdsd", "cvbbbbbbb",
+// "Jjx") — both of which genuinely carry no suggestion. "y" counts as a
+// vowel here so real short words ("try", "shy", "my") aren't misflagged.
+function looksLikeGibberish(token) {
+  return !/[aeiouy]/.test(token);
+}
+
 /**
  * True when every remaining (non-filler) word in a suggestion is itself just
  * a generic "nothing to add" word — "Nothing", "None", "No suggestions",
@@ -536,12 +578,23 @@ export function tokenizeSuggestion(text) {
  * but they're too short and too different from EACH OTHER (no shared literal
  * words) for the word-overlap clustering below to ever group them together
  * on its own. These are filtered out before clustering entirely, rather than
- * left to form their own confusing scatter of one-off clusters. This is a
- * curated keyword list, not real language understanding — a genuinely
- * unusual non-answer can still slip through as its own small cluster.
+ * left to form their own confusing scatter of one-off clusters. Also treats
+ * a close typo of one of these words ("Nothjng") and apparent keyboard
+ * mashing/gibberish ("bbbcdsd") the same way. This is a curated keyword
+ * list plus two narrow heuristics, not real language understanding — a
+ * genuinely unusual non-answer can still slip through as its own small
+ * cluster.
  */
+function isNonSubstantiveToken(token) {
+  return (
+    NON_SUBSTANTIVE_WORDS.has(token) ||
+    looksLikeGibberish(token) ||
+    [...NON_SUBSTANTIVE_WORDS].some((w) => withinEditDistanceOne(token, w))
+  );
+}
+
 export function isNonSubstantive(tokens) {
-  return tokens.length === 0 || tokens.every((t) => NON_SUBSTANTIVE_WORDS.has(t));
+  return tokens.length === 0 || tokens.every(isNonSubstantiveToken);
 }
 
 function jaccardSimilarity(tokensA, tokensB) {

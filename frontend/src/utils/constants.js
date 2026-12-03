@@ -109,6 +109,50 @@ export const WEAKNESS_TAGS = [
   "Needs to adapt better to changing priorities",
 ];
 
+// Type-ahead suggestions for the free-text Improvement Suggestion box — only
+// ever surfaced once the user starts typing (never shown up front), and
+// never block or replace free typing; see EvaluatePage's suggestion
+// dropdown. Drawn from real submission data: ~70% of all real improvement
+// suggestions across the cycle so far are some variant of "nothing to add".
+export const NOTHING_TO_ADD_SUGGESTIONS = [
+  "Nothing to add this week.",
+  "No issues at this time.",
+  "All good — nothing specific to flag.",
+  "Keep up the good work.",
+  "Doing great, no changes needed.",
+  "No concerns as of now.",
+  "Everything seems fine overall.",
+];
+
+// Typing any of these (or the start of one) also surfaces the "nothing to
+// add" suggestions above, even though none of those phrases literally
+// contain the word typed — "NA"/"Na"/"na" alone is the single most common
+// real improvement-suggestion answer by far, and none of the canned
+// phrases above contain "na" as a substring, so a plain substring match
+// would otherwise show nothing for the most common real case.
+export const NOTHING_TO_ADD_TRIGGER_WORDS = ["na", "n/a", "none", "nil", "nothing", "no", "ok", "okay", "fine", "good"];
+
+// One sentence-starter per Weakness tag, keyed by the tag's exact text —
+// shown only when that tag is currently selected, and deliberately left
+// incomplete (ending at a connector, not a finished thought) so picking one
+// still requires adding the one thing the tag alone doesn't have: a
+// specific example. This is why these aren't just the tag's own wording —
+// that would let someone submit a suggestion that's really just an echo of
+// the tag they already picked, adding no new information.
+export const WEAKNESS_TAG_STARTERS = {
+  "Needs to improve time management and meet deadlines": "Could manage time better — specifically, ",
+  "Needs to increase attention to detail to improve work quality": "Could pay closer attention to detail when ",
+  "Needs to improve communication skills": "Could communicate more clearly, especially when ",
+  "Needs to deepen understanding of project concepts": "Could build a deeper understanding of ",
+  "Needs to be more available and responsive to the team": "Could be more responsive to the team — e.g., ",
+  "Needs to take more initiative and work with greater autonomy": "Could take more initiative by ",
+  "Needs to improve team management and be unbiased in the team": "Could manage the team more fairly by ",
+  "Needs to maintain better focus and discipline at work": "Could stay more focused by avoiding ",
+  "Needs to be more receptive to constructive feedback": "Could be more open to feedback, particularly around ",
+  "Needs to work on Excel and Analytical skills": "Could strengthen Excel/analytical skills — e.g., ",
+  "Needs to adapt better to changing priorities": "Could adapt more smoothly when ",
+};
+
 export const ROLE_LABELS = {
   admin: "Admin (Core Team)",
   project_lead: "Project Lead",
