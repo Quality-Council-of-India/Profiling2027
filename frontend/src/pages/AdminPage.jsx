@@ -290,7 +290,7 @@ export default function AdminPage() {
               message='Click "+ Add Week" to create Week 01 and unlock Evaluate, Team View, Compliance, and Analytics.'
             />
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-2 max-h-96 overflow-y-auto -mx-1 px-1">
               {weeks.map((w) => (
                 <div key={w.id} className="flex items-center justify-between px-3 py-2 rounded-lg border border-slate-200 hover:border-slate-300 transition-standard">
                   <span className="text-sm text-slate-700">{w.label}</span>

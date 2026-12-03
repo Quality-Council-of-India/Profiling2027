@@ -11,9 +11,13 @@ import {
   RATING_SCALE,
   TRAJECTORY_OPTIONS,
   MAX_TAGS_PER_CATEGORY,
+  NOTHING_TO_ADD_SUGGESTIONS,
+  NOTHING_TO_ADD_TRIGGER_WORDS,
+  WEAKNESS_TAG_STARTERS,
   NAV,
   ACCENT,
 } from "../utils/constants.js";
+import { tokenizeSuggestion, isNonSubstantive } from "../utils/suggestionQuality.js";
 
 const DEFAULT_RATINGS = Object.fromEntries(PARAM_FIELDS.map((p) => [p.key, 4]));
 
@@ -49,7 +53,14 @@ export default function EvaluatePage() {
   const [otherStrengthText, setOtherStrengthText] = useState("");
   const [otherWeaknessSelected, setOtherWeaknessSelected] = useState(false);
   const [otherWeaknessText, setOtherWeaknessText] = useState("");
+  // "None" is an honest "there isn't one this week" answer, mutually
+  // exclusive with every real tag (including "Others") — selecting it
+  // clears any real selections, and selecting a real tag clears it.
+  const [noneStrengthSelected, setNoneStrengthSelected] = useState(false);
+  const [noneWeaknessSelected, setNoneWeaknessSelected] = useState(false);
   const [improvementSuggestion, setImprovementSuggestion] = useState("");
+  const [suggestionFocused, setSuggestionFocused] = useState(false);
+  const [showJunkConfirm, setShowJunkConfirm] = useState(false);
   const [trajectory, setTrajectory] = useState("");
   const [submitted, setSubmitted] = useState(false);
 
@@ -112,16 +123,74 @@ export default function EvaluatePage() {
     [week]
   );
 
+  // Type-ahead suggestions for the Improvement Suggestion box — only ever
+  // computed (and shown) once the user has typed something; see the render
+  // below. Two sources: the fixed "nothing to add" phrases (triggered either
+  // by their own text or by a short synonym like "na"/"none"/"no"), and a
+  // sentence-starter per currently-selected Weakness tag (deliberately left
+  // incomplete — see WEAKNESS_TAG_STARTERS — so picking one still requires
+  // adding the specific detail the tag alone doesn't have). Matching is a
+  // plain substring check, not "starts with", so typing a word from
+  // anywhere in a phrase still finds it.
+  const suggestionMatches = useMemo(() => {
+    const typed = improvementSuggestion.trim().toLowerCase();
+    if (!typed) return [];
+    const results = [];
+    const nothingTriggered =
+      NOTHING_TO_ADD_TRIGGER_WORDS.some((w) => w.startsWith(typed) || typed.startsWith(w)) ||
+      NOTHING_TO_ADD_SUGGESTIONS.some((p) => p.toLowerCase().includes(typed));
+    if (nothingTriggered) results.push(...NOTHING_TO_ADD_SUGGESTIONS);
+    for (const tag of selectedWeaknesses) {
+      const starter = WEAKNESS_TAG_STARTERS[tag];
+      if (starter && starter.toLowerCase().includes(typed)) results.push(starter);
+    }
+    return [...new Set(results)].slice(0, 6);
+  }, [improvementSuggestion, selectedWeaknesses]);
+  const showSuggestionDropdown = suggestionFocused && suggestionMatches.length > 0;
+
   const [showMismatchConfirm, setShowMismatchConfirm] = useState(false);
   const [pendingEvaluateeId, setPendingEvaluateeId] = useState(null);
 
-  const toggleTag = (tag, list, setter) => {
+  const toggleTag = (tag, list, setter, clearNone) => {
     if (list.includes(tag)) {
       setter(list.filter((t) => t !== tag));
     } else if (list.length < MAX_TAGS_PER_CATEGORY) {
       setter([...list, tag]);
+      clearNone(false);
     }
   };
+
+  function toggleOtherStrength() {
+    const turningOn = !otherStrengthSelected;
+    setOtherStrengthSelected(turningOn);
+    if (turningOn) setNoneStrengthSelected(false);
+  }
+
+  function toggleOtherWeakness() {
+    const turningOn = !otherWeaknessSelected;
+    setOtherWeaknessSelected(turningOn);
+    if (turningOn) setNoneWeaknessSelected(false);
+  }
+
+  function toggleNoneStrength() {
+    const turningOn = !noneStrengthSelected;
+    setNoneStrengthSelected(turningOn);
+    if (turningOn) {
+      setSelectedStrengths([]);
+      setOtherStrengthSelected(false);
+      setOtherStrengthText("");
+    }
+  }
+
+  function toggleNoneWeakness() {
+    const turningOn = !noneWeaknessSelected;
+    setNoneWeaknessSelected(turningOn);
+    if (turningOn) {
+      setSelectedWeaknesses([]);
+      setOtherWeaknessSelected(false);
+      setOtherWeaknessText("");
+    }
+  }
 
   const submitMutation = useMutation({
     mutationFn: (payload) => evaluationsApi.submit(payload),
@@ -141,6 +210,8 @@ export default function EvaluatePage() {
     setOtherStrengthText("");
     setOtherWeaknessSelected(false);
     setOtherWeaknessText("");
+    setNoneStrengthSelected(false);
+    setNoneWeaknessSelected(false);
     setImprovementSuggestion("");
     setTrajectory("");
   }
@@ -151,9 +222,9 @@ export default function EvaluatePage() {
   // what's still missing rather than letting a partial answer through.
   function getMissingFields() {
     const missing = [];
-    if (selectedStrengths.length === 0 && !otherStrengthSelected) missing.push("At least one Strength tag");
+    if (selectedStrengths.length === 0 && !otherStrengthSelected && !noneStrengthSelected) missing.push("At least one Strength tag (or None)");
     if (otherStrengthSelected && !otherStrengthText.trim()) missing.push("The \"Others\" strength detail");
-    if (selectedWeaknesses.length === 0 && !otherWeaknessSelected) missing.push("At least one Area of Improvement tag");
+    if (selectedWeaknesses.length === 0 && !otherWeaknessSelected && !noneWeaknessSelected) missing.push("At least one Area of Improvement tag (or None)");
     if (otherWeaknessSelected && !otherWeaknessText.trim()) missing.push("The \"Others\" area of improvement detail");
     if (!improvementSuggestion.trim()) missing.push("The improvement suggestion");
     if (needsTrajectory && !trajectory) missing.push("The trajectory question (compared to last week)");
@@ -166,13 +237,27 @@ export default function EvaluatePage() {
       evaluatee_id: evaluateeId,
       eval_type: evalType,
       ...ratings,
-      strengths_tags: otherStrengthSelected ? [...selectedStrengths, "Others"] : selectedStrengths,
-      weakness_tags: otherWeaknessSelected ? [...selectedWeaknesses, "Others"] : selectedWeaknesses,
+      strengths_tags: noneStrengthSelected ? ["None"] : otherStrengthSelected ? [...selectedStrengths, "Others"] : selectedStrengths,
+      weakness_tags: noneWeaknessSelected ? ["None"] : otherWeaknessSelected ? [...selectedWeaknesses, "Others"] : selectedWeaknesses,
       strengths_other_text: otherStrengthSelected ? otherStrengthText.trim() : undefined,
       weakness_other_text: otherWeaknessSelected ? otherWeaknessText.trim() : undefined,
       improvement_suggestion: improvementSuggestion || null,
       trajectory: needsTrajectory ? trajectory : "not_applicable",
     };
+  }
+
+  // Soft, non-blocking: "nothing to add" is a genuinely common honest
+  // answer (see NOTHING_TO_ADD_SUGGESTIONS), so this only confirms, never
+  // forces a rewrite.
+  const suggestionLooksJunk = isNonSubstantive(tokenizeSuggestion(improvementSuggestion));
+
+  function proceedPastJunkCheck(evaluateeId) {
+    if (trajectoryMismatch) {
+      setPendingEvaluateeId(evaluateeId);
+      setShowMismatchConfirm(true);
+      return;
+    }
+    submitMutation.mutate(buildPayload(evaluateeId));
   }
 
   function handleSubmit() {
@@ -186,13 +271,18 @@ export default function EvaluatePage() {
       return;
     }
 
-    if (trajectoryMismatch) {
+    if (suggestionLooksJunk) {
       setPendingEvaluateeId(evaluateeId);
-      setShowMismatchConfirm(true);
+      setShowJunkConfirm(true);
       return;
     }
 
-    submitMutation.mutate(buildPayload(evaluateeId));
+    proceedPastJunkCheck(evaluateeId);
+  }
+
+  function confirmJunkAndContinue() {
+    setShowJunkConfirm(false);
+    proceedPastJunkCheck(pendingEvaluateeId);
   }
 
   function confirmMismatchAndSubmit() {
@@ -363,15 +453,27 @@ export default function EvaluatePage() {
               (select 1-{MAX_TAGS_PER_CATEGORY}) · {selectedStrengths.length}/{MAX_TAGS_PER_CATEGORY} selected
             </span>
           </p>
-          <p className="text-xs text-slate-400 mb-2">Choose the most distinguishing strengths. Required — select at least one.</p>
+          <p className="text-xs text-slate-400 mb-2">
+            Choose the most distinguishing strengths — or None if there isn't one to call out this week. Required.
+          </p>
           <div className="flex flex-wrap gap-1.5">
+            <button
+              onClick={toggleNoneStrength}
+              className={`px-2.5 py-1.5 rounded-md text-xs transition-standard border ${
+                noneStrengthSelected
+                  ? "bg-slate-200 border-slate-400 text-slate-700 font-medium"
+                  : "border-slate-200 text-slate-600 hover:border-slate-400 hover:bg-slate-50"
+              }`}
+            >
+              {noneStrengthSelected ? "✓ " : ""}None
+            </button>
             {shuffledStrengthTags.map((tag) => {
               const selected = selectedStrengths.includes(tag);
               const disabled = !selected && selectedStrengths.length >= MAX_TAGS_PER_CATEGORY;
               return (
                 <button
                   key={tag}
-                  onClick={() => toggleTag(tag, selectedStrengths, setSelectedStrengths)}
+                  onClick={() => toggleTag(tag, selectedStrengths, setSelectedStrengths, setNoneStrengthSelected)}
                   disabled={disabled}
                   className={`px-2.5 py-1.5 rounded-md text-xs transition-standard border ${
                     selected
@@ -386,7 +488,7 @@ export default function EvaluatePage() {
               );
             })}
             <button
-              onClick={() => setOtherStrengthSelected((v) => !v)}
+              onClick={toggleOtherStrength}
               className={`px-2.5 py-1.5 rounded-md text-xs transition-standard border ${
                 otherStrengthSelected
                   ? "bg-green-50 border-green-400 text-green-700 font-medium"
@@ -415,15 +517,27 @@ export default function EvaluatePage() {
               (select 1-{MAX_TAGS_PER_CATEGORY}) · {selectedWeaknesses.length}/{MAX_TAGS_PER_CATEGORY} selected
             </span>
           </p>
-          <p className="text-xs text-slate-400 mb-2">Choose the most pressing improvement areas. Required — select at least one.</p>
+          <p className="text-xs text-slate-400 mb-2">
+            Choose the most pressing improvement areas — or None if there isn't one this week. Required.
+          </p>
           <div className="flex flex-wrap gap-1.5">
+            <button
+              onClick={toggleNoneWeakness}
+              className={`px-2.5 py-1.5 rounded-md text-xs transition-standard border ${
+                noneWeaknessSelected
+                  ? "bg-slate-200 border-slate-400 text-slate-700 font-medium"
+                  : "border-slate-200 text-slate-600 hover:border-slate-400 hover:bg-slate-50"
+              }`}
+            >
+              {noneWeaknessSelected ? "✓ " : ""}None
+            </button>
             {shuffledWeaknessTags.map((tag) => {
               const selected = selectedWeaknesses.includes(tag);
               const disabled = !selected && selectedWeaknesses.length >= MAX_TAGS_PER_CATEGORY;
               return (
                 <button
                   key={tag}
-                  onClick={() => toggleTag(tag, selectedWeaknesses, setSelectedWeaknesses)}
+                  onClick={() => toggleTag(tag, selectedWeaknesses, setSelectedWeaknesses, setNoneWeaknessSelected)}
                   disabled={disabled}
                   className={`px-2.5 py-1.5 rounded-md text-xs transition-standard border ${
                     selected
@@ -438,7 +552,7 @@ export default function EvaluatePage() {
               );
             })}
             <button
-              onClick={() => setOtherWeaknessSelected((v) => !v)}
+              onClick={toggleOtherWeakness}
               className={`px-2.5 py-1.5 rounded-md text-xs transition-standard border ${
                 otherWeaknessSelected
                   ? "bg-red-50 border-red-300 text-red-700 font-medium"
@@ -465,13 +579,35 @@ export default function EvaluatePage() {
             What is the single most impactful action {evalType === "self" ? "you" : "this person"} could take to improve?
           </p>
           <p className="text-xs text-slate-400 mb-2">Required. One concrete, specific suggestion.</p>
-          <textarea
-            rows={2}
-            value={improvementSuggestion}
-            onChange={(e) => setImprovementSuggestion(e.target.value)}
-            placeholder="Share one concrete, specific suggestion..."
-            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent transition-standard resize-none"
-          />
+          <div className="relative">
+            <textarea
+              rows={2}
+              value={improvementSuggestion}
+              onChange={(e) => setImprovementSuggestion(e.target.value)}
+              onFocus={() => setSuggestionFocused(true)}
+              onBlur={() => setTimeout(() => setSuggestionFocused(false), 150)}
+              placeholder="Share one concrete, specific suggestion..."
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent transition-standard resize-none"
+            />
+            {showSuggestionDropdown && (
+              <div className="absolute z-10 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-md overflow-hidden">
+                {suggestionMatches.map((text) => (
+                  <button
+                    key={text}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setImprovementSuggestion(text);
+                      setSuggestionFocused(false);
+                    }}
+                    className="block w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50 border-b border-slate-100 last:border-b-0 transition-standard"
+                  >
+                    {text}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {needsTrajectory && (
@@ -517,6 +653,36 @@ export default function EvaluatePage() {
         )}
         {submitMutation.isPending ? "Submitting…" : "Submit Evaluation"}
       </button>
+
+      {showJunkConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <Card className="max-w-sm w-full p-6 text-center animate-[fadeIn_0.15s_ease]">
+            <div className="w-12 h-12 rounded-full bg-amber-100 flex items-center justify-center mx-auto mb-3 text-2xl">
+              ⚠️
+            </div>
+            <h2 className="text-sm font-semibold text-slate-800 mb-2">Not much detail in that suggestion</h2>
+            <p className="text-sm text-slate-600 mb-5">
+              Your improvement suggestion doesn't look like it has much detail. That's fine if there's genuinely
+              nothing to flag this week — otherwise, you might want to add a bit more.
+            </p>
+            <div className="flex gap-2 justify-center">
+              <button
+                onClick={() => setShowJunkConfirm(false)}
+                className="px-4 py-2 rounded-lg text-sm font-medium border border-slate-300 text-slate-600 hover:bg-slate-50 transition-standard"
+              >
+                Let me edit it
+              </button>
+              <button
+                onClick={confirmJunkAndContinue}
+                className="px-4 py-2 rounded-lg text-sm font-medium text-white transition-standard hover:shadow-md"
+                style={{ background: ACCENT }}
+              >
+                Submit anyway
+              </button>
+            </div>
+          </Card>
+        </div>
+      )}
 
       {showMismatchConfirm && trajectoryMismatch && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">

@@ -9,6 +9,14 @@ function clamp(n, lo, hi) {
   return Math.max(lo, Math.min(hi, n));
 }
 
+// "None" is a valid, honest tag choice (added so nobody is forced to pick a
+// real strength/weakness when there genuinely isn't one) but it isn't itself
+// a strength or weakness — every tag-frequency ranking and tag-count signal
+// below excludes it, the same way they'd never count "Others" as if it were
+// one specific recurring tag.
+const NONE_TAG = "None";
+const excludeNoneTag = (tags) => tags.filter((t) => t !== NONE_TAG);
+
 /**
  * Who counts for a week-scoped analytics query: anyone currently active
  * (as before), PLUS anyone who has since been deactivated/reshuffled away
@@ -206,8 +214,8 @@ export async function getQuadrantData(projectId, weekIds, scope, field) {
       // directional signal, so it's excluded from the denominator rather
       // than counted as neutral.
       const scoredTrajectoryCount = peerEvals.filter((e) => e.trajectory !== "not_applicable").length;
-      const strengthCount = peerEvals.reduce((a, e) => a + e.strengths_tags.length, 0);
-      const weaknessCount = peerEvals.reduce((a, e) => a + e.weakness_tags.length, 0);
+      const strengthCount = peerEvals.reduce((a, e) => a + excludeNoneTag(e.strengths_tags).length, 0);
+      const weaknessCount = peerEvals.reduce((a, e) => a + excludeNoneTag(e.weakness_tags).length, 0);
 
       const trajectorySignal = scoredTrajectoryCount ? (improved - declined) / scoredTrajectoryCount : 0;
       const tagSignal =
@@ -385,8 +393,8 @@ export async function getTeamTagFrequency(projectId, weekIds, scope, field) {
   for (const u of users) {
     for (const e of u.evaluationsReceived) {
       responseCount += 1;
-      for (const tag of e.strengths_tags) strengthFreq[tag] = (strengthFreq[tag] || 0) + 1;
-      for (const tag of e.weakness_tags) weaknessFreq[tag] = (weaknessFreq[tag] || 0) + 1;
+      for (const tag of excludeNoneTag(e.strengths_tags)) strengthFreq[tag] = (strengthFreq[tag] || 0) + 1;
+      for (const tag of excludeNoneTag(e.weakness_tags)) weaknessFreq[tag] = (weaknessFreq[tag] || 0) + 1;
     }
   }
 
@@ -436,11 +444,11 @@ export async function getTeamTagTrend(projectId, weekIds, scope, field) {
       const sBucket = perWeekStrength.get(e.week_id);
       const wBucket = perWeekWeakness.get(e.week_id);
       if (!sBucket) continue;
-      for (const tag of e.strengths_tags) {
+      for (const tag of excludeNoneTag(e.strengths_tags)) {
         sBucket[tag] = (sBucket[tag] || 0) + 1;
         totalStrength[tag] = (totalStrength[tag] || 0) + 1;
       }
-      for (const tag of e.weakness_tags) {
+      for (const tag of excludeNoneTag(e.weakness_tags)) {
         wBucket[tag] = (wBucket[tag] || 0) + 1;
         totalWeakness[tag] = (totalWeakness[tag] || 0) + 1;
       }
@@ -521,6 +529,48 @@ export function tokenizeSuggestion(text) {
   return tokens;
 }
 
+// Edit distance <=1 away from a known non-substantive word — catches the
+// common real typos of "nothing to add" style answers ("Nothjng", "Nothng",
+// "Naa") without trying to build a general spell-checker. Only ever checked
+// against NON_SUBSTANTIVE_WORDS (a short, curated list), never against
+// SUGGESTION_STOPWORDS or real content words, to keep the false-positive
+// risk low.
+function withinEditDistanceOne(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  if (a === b) return true;
+  const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a];
+  if (shorter.length === longer.length) {
+    let diffs = 0;
+    for (let i = 0; i < shorter.length; i++) if (shorter[i] !== longer[i]) diffs++;
+    return diffs <= 1;
+  }
+  // longer has exactly one extra character — check it's a single insertion.
+  let i = 0;
+  let j = 0;
+  let skipped = false;
+  while (i < shorter.length && j < longer.length) {
+    if (shorter[i] === longer[j]) {
+      i++;
+      j++;
+    } else if (!skipped) {
+      skipped = true;
+      j++;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+// A "word" with no vowel-ish letter at all, past the usual length-3 filter,
+// is virtually never real English content in this context — either a filler
+// interjection ("Hmm", "Mmm") or keyboard mashing ("bbbcdsd", "cvbbbbbbb",
+// "Jjx") — both of which genuinely carry no suggestion. "y" counts as a
+// vowel here so real short words ("try", "shy", "my") aren't misflagged.
+function looksLikeGibberish(token) {
+  return !/[aeiouy]/.test(token);
+}
+
 /**
  * True when every remaining (non-filler) word in a suggestion is itself just
  * a generic "nothing to add" word — "Nothing", "None", "No suggestions",
@@ -528,12 +578,23 @@ export function tokenizeSuggestion(text) {
  * but they're too short and too different from EACH OTHER (no shared literal
  * words) for the word-overlap clustering below to ever group them together
  * on its own. These are filtered out before clustering entirely, rather than
- * left to form their own confusing scatter of one-off clusters. This is a
- * curated keyword list, not real language understanding — a genuinely
- * unusual non-answer can still slip through as its own small cluster.
+ * left to form their own confusing scatter of one-off clusters. Also treats
+ * a close typo of one of these words ("Nothjng") and apparent keyboard
+ * mashing/gibberish ("bbbcdsd") the same way. This is a curated keyword
+ * list plus two narrow heuristics, not real language understanding — a
+ * genuinely unusual non-answer can still slip through as its own small
+ * cluster.
  */
+function isNonSubstantiveToken(token) {
+  return (
+    NON_SUBSTANTIVE_WORDS.has(token) ||
+    looksLikeGibberish(token) ||
+    [...NON_SUBSTANTIVE_WORDS].some((w) => withinEditDistanceOne(token, w))
+  );
+}
+
 export function isNonSubstantive(tokens) {
-  return tokens.length === 0 || tokens.every((t) => NON_SUBSTANTIVE_WORDS.has(t));
+  return tokens.length === 0 || tokens.every(isNonSubstantiveToken);
 }
 
 function jaccardSimilarity(tokensA, tokensB) {
@@ -1584,8 +1645,8 @@ export async function getDashboardSignals(projectId, asOfWeekId) {
   for (const { user } of tagWeekScores) {
     const responseCount = user.evaluationsReceived.length;
     if (responseCount < MIN_RESPONSES_FOR_TAG_LEADER) continue;
-    const strengthCount = user.evaluationsReceived.reduce((a, e) => a + e.strengths_tags.length, 0);
-    const weaknessCount = user.evaluationsReceived.reduce((a, e) => a + e.weakness_tags.length, 0);
+    const strengthCount = user.evaluationsReceived.reduce((a, e) => a + excludeNoneTag(e.strengths_tags).length, 0);
+    const weaknessCount = user.evaluationsReceived.reduce((a, e) => a + excludeNoneTag(e.weakness_tags).length, 0);
     const strengthAvg = round2(strengthCount / responseCount);
     const weaknessAvg = round2(weaknessCount / responseCount);
     const base = { id: user.id, name: user.name, role: user.role, field: user.field, responseCount };
