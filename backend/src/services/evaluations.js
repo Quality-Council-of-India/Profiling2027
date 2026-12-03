@@ -6,10 +6,14 @@ export function evalTotal(evaluation) {
   return PARAMS.reduce((sum, p) => sum + evaluation[p], 0);
 }
 
+// "None" (a valid "nothing to flag" choice) isn't itself a strength or
+// weakness, so it's excluded here the same way "Others" would be if someone
+// wanted a per-tag breakdown of just the fixed options.
 function tagFrequency(evals, field) {
   const freq = {};
   for (const e of evals) {
     for (const tag of e[field] || []) {
+      if (tag === "None") continue;
       freq[tag] = (freq[tag] || 0) + 1;
     }
   }

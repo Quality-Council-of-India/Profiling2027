@@ -9,6 +9,14 @@ function clamp(n, lo, hi) {
   return Math.max(lo, Math.min(hi, n));
 }
 
+// "None" is a valid, honest tag choice (added so nobody is forced to pick a
+// real strength/weakness when there genuinely isn't one) but it isn't itself
+// a strength or weakness — every tag-frequency ranking and tag-count signal
+// below excludes it, the same way they'd never count "Others" as if it were
+// one specific recurring tag.
+const NONE_TAG = "None";
+const excludeNoneTag = (tags) => tags.filter((t) => t !== NONE_TAG);
+
 /**
  * Who counts for a week-scoped analytics query: anyone currently active
  * (as before), PLUS anyone who has since been deactivated/reshuffled away
@@ -206,8 +214,8 @@ export async function getQuadrantData(projectId, weekIds, scope, field) {
       // directional signal, so it's excluded from the denominator rather
       // than counted as neutral.
       const scoredTrajectoryCount = peerEvals.filter((e) => e.trajectory !== "not_applicable").length;
-      const strengthCount = peerEvals.reduce((a, e) => a + e.strengths_tags.length, 0);
-      const weaknessCount = peerEvals.reduce((a, e) => a + e.weakness_tags.length, 0);
+      const strengthCount = peerEvals.reduce((a, e) => a + excludeNoneTag(e.strengths_tags).length, 0);
+      const weaknessCount = peerEvals.reduce((a, e) => a + excludeNoneTag(e.weakness_tags).length, 0);
 
       const trajectorySignal = scoredTrajectoryCount ? (improved - declined) / scoredTrajectoryCount : 0;
       const tagSignal =
@@ -385,8 +393,8 @@ export async function getTeamTagFrequency(projectId, weekIds, scope, field) {
   for (const u of users) {
     for (const e of u.evaluationsReceived) {
       responseCount += 1;
-      for (const tag of e.strengths_tags) strengthFreq[tag] = (strengthFreq[tag] || 0) + 1;
-      for (const tag of e.weakness_tags) weaknessFreq[tag] = (weaknessFreq[tag] || 0) + 1;
+      for (const tag of excludeNoneTag(e.strengths_tags)) strengthFreq[tag] = (strengthFreq[tag] || 0) + 1;
+      for (const tag of excludeNoneTag(e.weakness_tags)) weaknessFreq[tag] = (weaknessFreq[tag] || 0) + 1;
     }
   }
 
@@ -436,11 +444,11 @@ export async function getTeamTagTrend(projectId, weekIds, scope, field) {
       const sBucket = perWeekStrength.get(e.week_id);
       const wBucket = perWeekWeakness.get(e.week_id);
       if (!sBucket) continue;
-      for (const tag of e.strengths_tags) {
+      for (const tag of excludeNoneTag(e.strengths_tags)) {
         sBucket[tag] = (sBucket[tag] || 0) + 1;
         totalStrength[tag] = (totalStrength[tag] || 0) + 1;
       }
-      for (const tag of e.weakness_tags) {
+      for (const tag of excludeNoneTag(e.weakness_tags)) {
         wBucket[tag] = (wBucket[tag] || 0) + 1;
         totalWeakness[tag] = (totalWeakness[tag] || 0) + 1;
       }
@@ -1584,8 +1592,8 @@ export async function getDashboardSignals(projectId, asOfWeekId) {
   for (const { user } of tagWeekScores) {
     const responseCount = user.evaluationsReceived.length;
     if (responseCount < MIN_RESPONSES_FOR_TAG_LEADER) continue;
-    const strengthCount = user.evaluationsReceived.reduce((a, e) => a + e.strengths_tags.length, 0);
-    const weaknessCount = user.evaluationsReceived.reduce((a, e) => a + e.weakness_tags.length, 0);
+    const strengthCount = user.evaluationsReceived.reduce((a, e) => a + excludeNoneTag(e.strengths_tags).length, 0);
+    const weaknessCount = user.evaluationsReceived.reduce((a, e) => a + excludeNoneTag(e.weakness_tags).length, 0);
     const strengthAvg = round2(strengthCount / responseCount);
     const weaknessAvg = round2(weaknessCount / responseCount);
     const base = { id: user.id, name: user.name, role: user.role, field: user.field, responseCount };

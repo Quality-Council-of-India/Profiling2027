@@ -49,6 +49,11 @@ export default function EvaluatePage() {
   const [otherStrengthText, setOtherStrengthText] = useState("");
   const [otherWeaknessSelected, setOtherWeaknessSelected] = useState(false);
   const [otherWeaknessText, setOtherWeaknessText] = useState("");
+  // "None" is an honest "there isn't one this week" answer, mutually
+  // exclusive with every real tag (including "Others") — selecting it
+  // clears any real selections, and selecting a real tag clears it.
+  const [noneStrengthSelected, setNoneStrengthSelected] = useState(false);
+  const [noneWeaknessSelected, setNoneWeaknessSelected] = useState(false);
   const [improvementSuggestion, setImprovementSuggestion] = useState("");
   const [trajectory, setTrajectory] = useState("");
   const [submitted, setSubmitted] = useState(false);
@@ -115,13 +120,46 @@ export default function EvaluatePage() {
   const [showMismatchConfirm, setShowMismatchConfirm] = useState(false);
   const [pendingEvaluateeId, setPendingEvaluateeId] = useState(null);
 
-  const toggleTag = (tag, list, setter) => {
+  const toggleTag = (tag, list, setter, clearNone) => {
     if (list.includes(tag)) {
       setter(list.filter((t) => t !== tag));
     } else if (list.length < MAX_TAGS_PER_CATEGORY) {
       setter([...list, tag]);
+      clearNone(false);
     }
   };
+
+  function toggleOtherStrength() {
+    const turningOn = !otherStrengthSelected;
+    setOtherStrengthSelected(turningOn);
+    if (turningOn) setNoneStrengthSelected(false);
+  }
+
+  function toggleOtherWeakness() {
+    const turningOn = !otherWeaknessSelected;
+    setOtherWeaknessSelected(turningOn);
+    if (turningOn) setNoneWeaknessSelected(false);
+  }
+
+  function toggleNoneStrength() {
+    const turningOn = !noneStrengthSelected;
+    setNoneStrengthSelected(turningOn);
+    if (turningOn) {
+      setSelectedStrengths([]);
+      setOtherStrengthSelected(false);
+      setOtherStrengthText("");
+    }
+  }
+
+  function toggleNoneWeakness() {
+    const turningOn = !noneWeaknessSelected;
+    setNoneWeaknessSelected(turningOn);
+    if (turningOn) {
+      setSelectedWeaknesses([]);
+      setOtherWeaknessSelected(false);
+      setOtherWeaknessText("");
+    }
+  }
 
   const submitMutation = useMutation({
     mutationFn: (payload) => evaluationsApi.submit(payload),
@@ -141,6 +179,8 @@ export default function EvaluatePage() {
     setOtherStrengthText("");
     setOtherWeaknessSelected(false);
     setOtherWeaknessText("");
+    setNoneStrengthSelected(false);
+    setNoneWeaknessSelected(false);
     setImprovementSuggestion("");
     setTrajectory("");
   }
@@ -151,9 +191,9 @@ export default function EvaluatePage() {
   // what's still missing rather than letting a partial answer through.
   function getMissingFields() {
     const missing = [];
-    if (selectedStrengths.length === 0 && !otherStrengthSelected) missing.push("At least one Strength tag");
+    if (selectedStrengths.length === 0 && !otherStrengthSelected && !noneStrengthSelected) missing.push("At least one Strength tag (or None)");
     if (otherStrengthSelected && !otherStrengthText.trim()) missing.push("The \"Others\" strength detail");
-    if (selectedWeaknesses.length === 0 && !otherWeaknessSelected) missing.push("At least one Area of Improvement tag");
+    if (selectedWeaknesses.length === 0 && !otherWeaknessSelected && !noneWeaknessSelected) missing.push("At least one Area of Improvement tag (or None)");
     if (otherWeaknessSelected && !otherWeaknessText.trim()) missing.push("The \"Others\" area of improvement detail");
     if (!improvementSuggestion.trim()) missing.push("The improvement suggestion");
     if (needsTrajectory && !trajectory) missing.push("The trajectory question (compared to last week)");
@@ -166,8 +206,8 @@ export default function EvaluatePage() {
       evaluatee_id: evaluateeId,
       eval_type: evalType,
       ...ratings,
-      strengths_tags: otherStrengthSelected ? [...selectedStrengths, "Others"] : selectedStrengths,
-      weakness_tags: otherWeaknessSelected ? [...selectedWeaknesses, "Others"] : selectedWeaknesses,
+      strengths_tags: noneStrengthSelected ? ["None"] : otherStrengthSelected ? [...selectedStrengths, "Others"] : selectedStrengths,
+      weakness_tags: noneWeaknessSelected ? ["None"] : otherWeaknessSelected ? [...selectedWeaknesses, "Others"] : selectedWeaknesses,
       strengths_other_text: otherStrengthSelected ? otherStrengthText.trim() : undefined,
       weakness_other_text: otherWeaknessSelected ? otherWeaknessText.trim() : undefined,
       improvement_suggestion: improvementSuggestion || null,
@@ -363,15 +403,27 @@ export default function EvaluatePage() {
               (select 1-{MAX_TAGS_PER_CATEGORY}) · {selectedStrengths.length}/{MAX_TAGS_PER_CATEGORY} selected
             </span>
           </p>
-          <p className="text-xs text-slate-400 mb-2">Choose the most distinguishing strengths. Required — select at least one.</p>
+          <p className="text-xs text-slate-400 mb-2">
+            Choose the most distinguishing strengths — or None if there isn't one to call out this week. Required.
+          </p>
           <div className="flex flex-wrap gap-1.5">
+            <button
+              onClick={toggleNoneStrength}
+              className={`px-2.5 py-1.5 rounded-md text-xs transition-standard border ${
+                noneStrengthSelected
+                  ? "bg-slate-200 border-slate-400 text-slate-700 font-medium"
+                  : "border-slate-200 text-slate-600 hover:border-slate-400 hover:bg-slate-50"
+              }`}
+            >
+              {noneStrengthSelected ? "✓ " : ""}None
+            </button>
             {shuffledStrengthTags.map((tag) => {
               const selected = selectedStrengths.includes(tag);
               const disabled = !selected && selectedStrengths.length >= MAX_TAGS_PER_CATEGORY;
               return (
                 <button
                   key={tag}
-                  onClick={() => toggleTag(tag, selectedStrengths, setSelectedStrengths)}
+                  onClick={() => toggleTag(tag, selectedStrengths, setSelectedStrengths, setNoneStrengthSelected)}
                   disabled={disabled}
                   className={`px-2.5 py-1.5 rounded-md text-xs transition-standard border ${
                     selected
@@ -386,7 +438,7 @@ export default function EvaluatePage() {
               );
             })}
             <button
-              onClick={() => setOtherStrengthSelected((v) => !v)}
+              onClick={toggleOtherStrength}
               className={`px-2.5 py-1.5 rounded-md text-xs transition-standard border ${
                 otherStrengthSelected
                   ? "bg-green-50 border-green-400 text-green-700 font-medium"
@@ -415,15 +467,27 @@ export default function EvaluatePage() {
               (select 1-{MAX_TAGS_PER_CATEGORY}) · {selectedWeaknesses.length}/{MAX_TAGS_PER_CATEGORY} selected
             </span>
           </p>
-          <p className="text-xs text-slate-400 mb-2">Choose the most pressing improvement areas. Required — select at least one.</p>
+          <p className="text-xs text-slate-400 mb-2">
+            Choose the most pressing improvement areas — or None if there isn't one this week. Required.
+          </p>
           <div className="flex flex-wrap gap-1.5">
+            <button
+              onClick={toggleNoneWeakness}
+              className={`px-2.5 py-1.5 rounded-md text-xs transition-standard border ${
+                noneWeaknessSelected
+                  ? "bg-slate-200 border-slate-400 text-slate-700 font-medium"
+                  : "border-slate-200 text-slate-600 hover:border-slate-400 hover:bg-slate-50"
+              }`}
+            >
+              {noneWeaknessSelected ? "✓ " : ""}None
+            </button>
             {shuffledWeaknessTags.map((tag) => {
               const selected = selectedWeaknesses.includes(tag);
               const disabled = !selected && selectedWeaknesses.length >= MAX_TAGS_PER_CATEGORY;
               return (
                 <button
                   key={tag}
-                  onClick={() => toggleTag(tag, selectedWeaknesses, setSelectedWeaknesses)}
+                  onClick={() => toggleTag(tag, selectedWeaknesses, setSelectedWeaknesses, setNoneWeaknessSelected)}
                   disabled={disabled}
                   className={`px-2.5 py-1.5 rounded-md text-xs transition-standard border ${
                     selected
@@ -438,7 +502,7 @@ export default function EvaluatePage() {
               );
             })}
             <button
-              onClick={() => setOtherWeaknessSelected((v) => !v)}
+              onClick={toggleOtherWeakness}
               className={`px-2.5 py-1.5 rounded-md text-xs transition-standard border ${
                 otherWeaknessSelected
                   ? "bg-red-50 border-red-300 text-red-700 font-medium"

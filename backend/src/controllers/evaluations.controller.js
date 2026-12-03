@@ -29,13 +29,23 @@ export async function submitEvaluation(req, res, next) {
   try {
     const body = submitSchema.parse(req.body);
 
+    // "None" is a valid "nothing to flag" choice, but mutually exclusive
+    // with every other tag (including "Others") — it's an honest "there
+    // isn't one," not one pick among several.
+    if (body.strengths_tags.includes("None") && body.strengths_tags.length > 1) {
+      return res.status(400).json({ error: 'Select either "None" or specific Strength tags, not both' });
+    }
+    if (body.weakness_tags.includes("None") && body.weakness_tags.length > 1) {
+      return res.status(400).json({ error: 'Select either "None" or specific Area of Improvement tags, not both' });
+    }
+
     // "Others" is exempt from the normal 3-tag cap, so the array's own max
     // (above) only bounds the total — check the capped tags separately here,
     // and require the free-text detail whenever "Others" is selected.
-    if (body.strengths_tags.filter((t) => t !== "Others").length > MAX_TAGS_PER_CATEGORY) {
+    if (body.strengths_tags.filter((t) => t !== "Others" && t !== "None").length > MAX_TAGS_PER_CATEGORY) {
       return res.status(400).json({ error: `Select at most ${MAX_TAGS_PER_CATEGORY} Strength tags (not counting "Others")` });
     }
-    if (body.weakness_tags.filter((t) => t !== "Others").length > MAX_TAGS_PER_CATEGORY) {
+    if (body.weakness_tags.filter((t) => t !== "Others" && t !== "None").length > MAX_TAGS_PER_CATEGORY) {
       return res.status(400).json({ error: `Select at most ${MAX_TAGS_PER_CATEGORY} Area of Improvement tags (not counting "Others")` });
     }
     if (body.strengths_tags.includes("Others") && !body.strengths_other_text?.trim()) {
