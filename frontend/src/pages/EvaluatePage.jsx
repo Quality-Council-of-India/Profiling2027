@@ -125,26 +125,31 @@ export default function EvaluatePage() {
 
   // Type-ahead suggestions for the Improvement Suggestion box — only ever
   // computed (and shown) once the user has typed something; see the render
-  // below. Two sources: the fixed "nothing to add" phrases (triggered either
-  // by their own text or by a short synonym like "na"/"none"/"no"), and a
-  // sentence-starter per currently-selected Weakness tag (deliberately left
-  // incomplete — see WEAKNESS_TAG_STARTERS — so picking one still requires
-  // adding the specific detail the tag alone doesn't have). Matching is a
-  // plain substring check, not "starts with", so typing a word from
-  // anywhere in a phrase still finds it.
+  // below. Two sources: a sentence-starter per currently-selected Weakness
+  // tag (deliberately left incomplete — see WEAKNESS_TAG_STARTERS — so
+  // picking one still requires adding the specific detail the tag alone
+  // doesn't have), and the fixed "nothing to add" phrases (triggered either
+  // by their own text or by a short synonym like "na"/"none"/"no"). Matching
+  // is a plain substring check, not "starts with", so typing a word from
+  // anywhere in the tag or its starter still finds it. Tag starters are
+  // pushed first and the cap is generous enough for all selected tags'
+  // starters plus the "nothing to add" phrases, so one never crowds out
+  // the other.
   const suggestionMatches = useMemo(() => {
     const typed = improvementSuggestion.trim().toLowerCase();
     if (!typed) return [];
     const results = [];
+    for (const tag of selectedWeaknesses) {
+      const starter = WEAKNESS_TAG_STARTERS[tag];
+      if (starter && (starter.toLowerCase().includes(typed) || tag.toLowerCase().includes(typed))) {
+        results.push(starter);
+      }
+    }
     const nothingTriggered =
       NOTHING_TO_ADD_TRIGGER_WORDS.some((w) => w.startsWith(typed) || typed.startsWith(w)) ||
       NOTHING_TO_ADD_SUGGESTIONS.some((p) => p.toLowerCase().includes(typed));
     if (nothingTriggered) results.push(...NOTHING_TO_ADD_SUGGESTIONS);
-    for (const tag of selectedWeaknesses) {
-      const starter = WEAKNESS_TAG_STARTERS[tag];
-      if (starter && starter.toLowerCase().includes(typed)) results.push(starter);
-    }
-    return [...new Set(results)].slice(0, 6);
+    return [...new Set(results)].slice(0, 8);
   }, [improvementSuggestion, selectedWeaknesses]);
   const showSuggestionDropdown = suggestionFocused && suggestionMatches.length > 0;
 
