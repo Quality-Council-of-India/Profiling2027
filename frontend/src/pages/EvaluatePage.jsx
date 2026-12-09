@@ -125,26 +125,31 @@ export default function EvaluatePage() {
 
   // Type-ahead suggestions for the Improvement Suggestion box — only ever
   // computed (and shown) once the user has typed something; see the render
-  // below. Two sources: the fixed "nothing to add" phrases (triggered either
-  // by their own text or by a short synonym like "na"/"none"/"no"), and a
-  // sentence-starter per currently-selected Weakness tag (deliberately left
-  // incomplete — see WEAKNESS_TAG_STARTERS — so picking one still requires
-  // adding the specific detail the tag alone doesn't have). Matching is a
-  // plain substring check, not "starts with", so typing a word from
-  // anywhere in a phrase still finds it.
+  // below. Two sources: a sentence-starter per currently-selected Weakness
+  // tag (deliberately left incomplete — see WEAKNESS_TAG_STARTERS — so
+  // picking one still requires adding the specific detail the tag alone
+  // doesn't have), and the fixed "nothing to add" phrases (triggered either
+  // by their own text or by a short synonym like "na"/"none"/"no"). Matching
+  // is a plain substring check, not "starts with", so typing a word from
+  // anywhere in the tag or its starter still finds it. Tag starters are
+  // pushed first and the cap is generous enough for all selected tags'
+  // starters plus the "nothing to add" phrases, so one never crowds out
+  // the other.
   const suggestionMatches = useMemo(() => {
     const typed = improvementSuggestion.trim().toLowerCase();
     if (!typed) return [];
     const results = [];
+    for (const tag of selectedWeaknesses) {
+      const starter = WEAKNESS_TAG_STARTERS[tag];
+      if (starter && (starter.toLowerCase().includes(typed) || tag.toLowerCase().includes(typed))) {
+        results.push(starter);
+      }
+    }
     const nothingTriggered =
       NOTHING_TO_ADD_TRIGGER_WORDS.some((w) => w.startsWith(typed) || typed.startsWith(w)) ||
       NOTHING_TO_ADD_SUGGESTIONS.some((p) => p.toLowerCase().includes(typed));
     if (nothingTriggered) results.push(...NOTHING_TO_ADD_SUGGESTIONS);
-    for (const tag of selectedWeaknesses) {
-      const starter = WEAKNESS_TAG_STARTERS[tag];
-      if (starter && starter.toLowerCase().includes(typed)) results.push(starter);
-    }
-    return [...new Set(results)].slice(0, 6);
+    return [...new Set(results)].slice(0, 8);
   }, [improvementSuggestion, selectedWeaknesses]);
   const showSuggestionDropdown = suggestionFocused && suggestionMatches.length > 0;
 
@@ -231,7 +236,7 @@ export default function EvaluatePage() {
     return missing;
   }
 
-  function buildPayload(evaluateeId) {
+  function buildPayload(evaluateeId, suggestionOverride) {
     return {
       week_id: week.id,
       evaluatee_id: evaluateeId,
@@ -241,23 +246,36 @@ export default function EvaluatePage() {
       weakness_tags: noneWeaknessSelected ? ["None"] : otherWeaknessSelected ? [...selectedWeaknesses, "Others"] : selectedWeaknesses,
       strengths_other_text: otherStrengthSelected ? otherStrengthText.trim() : undefined,
       weakness_other_text: otherWeaknessSelected ? otherWeaknessText.trim() : undefined,
-      improvement_suggestion: improvementSuggestion || null,
+      improvement_suggestion: (suggestionOverride ?? improvementSuggestion) || null,
       trajectory: needsTrajectory ? trajectory : "not_applicable",
     };
   }
 
-  // Soft, non-blocking: "nothing to add" is a genuinely common honest
-  // answer (see NOTHING_TO_ADD_SUGGESTIONS), so this only confirms, never
-  // forces a rewrite.
-  const suggestionLooksJunk = isNonSubstantive(tokenizeSuggestion(improvementSuggestion));
+  // A suggestion needs a resolution (not a straight submit) in two cases:
+  // it's non-substantive (see NOTHING_TO_ADD_SUGGESTIONS/isNonSubstantive —
+  // "na", ".", "-", gibberish, etc.), or it's one of the WEAKNESS_TAG_STARTERS
+  // submitted bare, with no detail added after it (the words in a starter
+  // read as real content, e.g. "excel"/"skills", so isNonSubstantive alone
+  // doesn't catch this). Either way, the fix is the same: offer the honest
+  // "nothing to add" phrases as one-click replacements, or send the person
+  // back to the textarea — never let the raw junk/incomplete text through,
+  // since that's exactly what kept showing up in the Data Quality flags.
+  const matchesBareStarter = Object.values(WEAKNESS_TAG_STARTERS).some(
+    (starter) => improvementSuggestion.trim() === starter.trim()
+  );
+  const junkReason = matchesBareStarter
+    ? "incomplete-starter"
+    : isNonSubstantive(tokenizeSuggestion(improvementSuggestion))
+      ? "nonsubstantive"
+      : null;
 
-  function proceedPastJunkCheck(evaluateeId) {
+  function proceedPastJunkCheck(evaluateeId, suggestionOverride) {
     if (trajectoryMismatch) {
       setPendingEvaluateeId(evaluateeId);
       setShowMismatchConfirm(true);
       return;
     }
-    submitMutation.mutate(buildPayload(evaluateeId));
+    submitMutation.mutate(buildPayload(evaluateeId, suggestionOverride));
   }
 
   function handleSubmit() {
@@ -271,7 +289,7 @@ export default function EvaluatePage() {
       return;
     }
 
-    if (suggestionLooksJunk) {
+    if (junkReason) {
       setPendingEvaluateeId(evaluateeId);
       setShowJunkConfirm(true);
       return;
@@ -280,9 +298,13 @@ export default function EvaluatePage() {
     proceedPastJunkCheck(evaluateeId);
   }
 
-  function confirmJunkAndContinue() {
+  // Picking one of the canned phrases both fixes the submission and keeps
+  // the textarea in sync, so if the person goes back it shows what was
+  // actually sent rather than their original "na"/"-" scrawl.
+  function chooseCannedSuggestion(phrase) {
+    setImprovementSuggestion(phrase);
     setShowJunkConfirm(false);
-    proceedPastJunkCheck(pendingEvaluateeId);
+    proceedPastJunkCheck(pendingEvaluateeId, phrase);
   }
 
   function confirmMismatchAndSubmit() {
@@ -660,26 +682,41 @@ export default function EvaluatePage() {
             <div className="w-12 h-12 rounded-full bg-amber-100 flex items-center justify-center mx-auto mb-3 text-2xl">
               ⚠️
             </div>
-            <h2 className="text-sm font-semibold text-slate-800 mb-2">Not much detail in that suggestion</h2>
-            <p className="text-sm text-slate-600 mb-5">
-              Your improvement suggestion doesn't look like it has much detail. That's fine if there's genuinely
-              nothing to flag this week — otherwise, you might want to add a bit more.
-            </p>
-            <div className="flex gap-2 justify-center">
-              <button
-                onClick={() => setShowJunkConfirm(false)}
-                className="px-4 py-2 rounded-lg text-sm font-medium border border-slate-300 text-slate-600 hover:bg-slate-50 transition-standard"
-              >
-                Let me edit it
-              </button>
-              <button
-                onClick={confirmJunkAndContinue}
-                className="px-4 py-2 rounded-lg text-sm font-medium text-white transition-standard hover:shadow-md"
-                style={{ background: ACCENT }}
-              >
-                Submit anyway
-              </button>
+            {junkReason === "incomplete-starter" ? (
+              <>
+                <h2 className="text-sm font-semibold text-slate-800 mb-2">That doesn't look finished</h2>
+                <p className="text-sm text-slate-600 mb-4">
+                  You started from a suggested opening but didn't add the specific detail after it. Go back and
+                  finish the thought, or pick one of these if there's genuinely nothing to flag this week:
+                </p>
+              </>
+            ) : (
+              <>
+                <h2 className="text-sm font-semibold text-slate-800 mb-2">Not much detail in that suggestion</h2>
+                <p className="text-sm text-slate-600 mb-4">
+                  This doesn't read like a specific, actionable suggestion. If there's genuinely nothing to flag
+                  this week, pick one below — or go back and describe it:
+                </p>
+              </>
+            )}
+            <div className="text-left mb-4 border border-slate-200 rounded-lg overflow-hidden">
+              {NOTHING_TO_ADD_SUGGESTIONS.map((text) => (
+                <button
+                  key={text}
+                  type="button"
+                  onClick={() => chooseCannedSuggestion(text)}
+                  className="block w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50 border-b border-slate-100 last:border-b-0 transition-standard"
+                >
+                  {text}
+                </button>
+              ))}
             </div>
+            <button
+              onClick={() => setShowJunkConfirm(false)}
+              className="px-4 py-2 rounded-lg text-sm font-medium border border-slate-300 text-slate-600 hover:bg-slate-50 transition-standard"
+            >
+              {junkReason === "incomplete-starter" ? "Let me add detail" : "Let me write something specific"}
+            </button>
           </Card>
         </div>
       )}
