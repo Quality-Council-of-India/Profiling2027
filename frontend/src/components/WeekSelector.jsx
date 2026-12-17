@@ -49,6 +49,18 @@ export default function WeekSelector({ weeks, selectedIds, onChange }) {
           Cumulative (all closed)
         </button>
       )}
+      {selectedIds.length > 1 && (
+        // Deselecting a multi-week pick one button at a time is tedious —
+        // this resets to no selection, which AnalyticsPage's own effect
+        // immediately turns into "the current week" (its usual default),
+        // so one click gets back to a normal single-week view.
+        <button
+          onClick={() => onChange([])}
+          className="px-2.5 py-1 rounded-full text-xs font-medium text-slate-500 hover:text-slate-700 hover:bg-slate-100 transition-standard"
+        >
+          Clear ✕
+        </button>
+      )}
     </div>
   );
 }
