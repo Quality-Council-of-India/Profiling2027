@@ -14,6 +14,7 @@ import {
   NOTHING_TO_ADD_SUGGESTIONS,
   NOTHING_TO_ADD_TRIGGER_WORDS,
   WEAKNESS_TAG_STARTERS,
+  CONTRADICTORY_TAG_PAIRS,
   NAV,
   ACCENT,
 } from "../utils/constants.js";
@@ -61,6 +62,7 @@ export default function EvaluatePage() {
   const [improvementSuggestion, setImprovementSuggestion] = useState("");
   const [suggestionFocused, setSuggestionFocused] = useState(false);
   const [showJunkConfirm, setShowJunkConfirm] = useState(false);
+  const [showContradictionConfirm, setShowContradictionConfirm] = useState(false);
   const [trajectory, setTrajectory] = useState("");
   const [submitted, setSubmitted] = useState(false);
 
@@ -236,14 +238,21 @@ export default function EvaluatePage() {
     return missing;
   }
 
-  function buildPayload(evaluateeId, suggestionOverride) {
+  // Overrides exist because a resolution action (picking a canned phrase,
+  // removing a contradictory tag) submits in the same synchronous call that
+  // also calls the matching setState — React hasn't committed that update
+  // yet, so reading selectedStrengths/selectedWeaknesses/improvementSuggestion
+  // here would still see the stale, pre-fix value without them.
+  function buildPayload(evaluateeId, { suggestionOverride, strengthsOverride, weaknessesOverride } = {}) {
+    const strengths = strengthsOverride ?? selectedStrengths;
+    const weaknesses = weaknessesOverride ?? selectedWeaknesses;
     return {
       week_id: week.id,
       evaluatee_id: evaluateeId,
       eval_type: evalType,
       ...ratings,
-      strengths_tags: noneStrengthSelected ? ["None"] : otherStrengthSelected ? [...selectedStrengths, "Others"] : selectedStrengths,
-      weakness_tags: noneWeaknessSelected ? ["None"] : otherWeaknessSelected ? [...selectedWeaknesses, "Others"] : selectedWeaknesses,
+      strengths_tags: noneStrengthSelected ? ["None"] : otherStrengthSelected ? [...strengths, "Others"] : strengths,
+      weakness_tags: noneWeaknessSelected ? ["None"] : otherWeaknessSelected ? [...weaknesses, "Others"] : weaknesses,
       strengths_other_text: otherStrengthSelected ? otherStrengthText.trim() : undefined,
       weakness_other_text: otherWeaknessSelected ? otherWeaknessText.trim() : undefined,
       improvement_suggestion: (suggestionOverride ?? improvementSuggestion) || null,
@@ -269,13 +278,23 @@ export default function EvaluatePage() {
       ? "nonsubstantive"
       : null;
 
-  function proceedPastJunkCheck(evaluateeId, suggestionOverride) {
+  // A strength tag and a weakness tag that describe the same thing from
+  // opposite directions (see CONTRADICTORY_TAG_PAIRS) is the single biggest
+  // Data Quality flag in real submissions — catching it here, before
+  // submit, is cheaper for everyone than finding it later in that review
+  // queue. "None" always clears the other side's real tags (see
+  // toggleNoneStrength/toggleNoneWeakness), so this can never fire against
+  // a "None" selection.
+  const contradictoryPair =
+    CONTRADICTORY_TAG_PAIRS.find(([s, w]) => selectedStrengths.includes(s) && selectedWeaknesses.includes(w)) || null;
+
+  function proceedPastJunkCheck(evaluateeId, overrides) {
     if (trajectoryMismatch) {
       setPendingEvaluateeId(evaluateeId);
       setShowMismatchConfirm(true);
       return;
     }
-    submitMutation.mutate(buildPayload(evaluateeId, suggestionOverride));
+    submitMutation.mutate(buildPayload(evaluateeId, overrides));
   }
 
   function handleSubmit() {
@@ -286,6 +305,12 @@ export default function EvaluatePage() {
     const missing = getMissingFields();
     if (missing.length > 0) {
       window.alert(`Please complete the following before submitting:\n\n${missing.map((m) => `• ${m}`).join("\n")}`);
+      return;
+    }
+
+    if (contradictoryPair) {
+      setPendingEvaluateeId(evaluateeId);
+      setShowContradictionConfirm(true);
       return;
     }
 
@@ -304,7 +329,38 @@ export default function EvaluatePage() {
   function chooseCannedSuggestion(phrase) {
     setImprovementSuggestion(phrase);
     setShowJunkConfirm(false);
-    proceedPastJunkCheck(pendingEvaluateeId, phrase);
+    proceedPastJunkCheck(pendingEvaluateeId, { suggestionOverride: phrase });
+  }
+
+  // Resolving the contradiction can leave a category with nothing selected
+  // (e.g. it was the person's only weakness tag) — re-check the required
+  // fields with the tag already removed before moving on, same message
+  // handleSubmit would show for any other missing field.
+  function resolveContradiction(side) {
+    if (!contradictoryPair) return;
+    const [strengthTag, weaknessTag] = contradictoryPair;
+    const newStrengths = side === "strength" ? selectedStrengths.filter((t) => t !== strengthTag) : selectedStrengths;
+    const newWeaknesses = side === "weakness" ? selectedWeaknesses.filter((t) => t !== weaknessTag) : selectedWeaknesses;
+    if (side === "strength") setSelectedStrengths(newStrengths);
+    else setSelectedWeaknesses(newWeaknesses);
+    setShowContradictionConfirm(false);
+
+    const missingAfter = [];
+    if (newStrengths.length === 0 && !otherStrengthSelected && !noneStrengthSelected) missingAfter.push("At least one Strength tag (or None)");
+    if (newWeaknesses.length === 0 && !otherWeaknessSelected && !noneWeaknessSelected) missingAfter.push("At least one Area of Improvement tag (or None)");
+    if (missingAfter.length > 0) {
+      window.alert(`Removing that tag leaves this incomplete:\n\n${missingAfter.map((m) => `• ${m}`).join("\n")}\n\nPlease pick at least one more, then submit again.`);
+      return;
+    }
+
+    if (junkReason) {
+      setShowJunkConfirm(true);
+      return;
+    }
+    proceedPastJunkCheck(pendingEvaluateeId, {
+      strengthsOverride: newStrengths,
+      weaknessesOverride: newWeaknesses,
+    });
   }
 
   function confirmMismatchAndSubmit() {
@@ -675,6 +731,36 @@ export default function EvaluatePage() {
         )}
         {submitMutation.isPending ? "Submitting…" : "Submit Evaluation"}
       </button>
+
+      {showContradictionConfirm && contradictoryPair && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <Card className="max-w-sm w-full p-6 text-center animate-[fadeIn_0.15s_ease]">
+            <div className="w-12 h-12 rounded-full bg-amber-100 flex items-center justify-center mx-auto mb-3 text-2xl">
+              ⚠️
+            </div>
+            <h2 className="text-sm font-semibold text-slate-800 mb-2">These tags look contradictory</h2>
+            <p className="text-sm text-slate-600 mb-5">
+              You marked <strong>"{contradictoryPair[0]}"</strong> as a strength, but also flagged{" "}
+              <strong>"{contradictoryPair[1]}"</strong> as an area of improvement — these describe the same thing
+              from opposite directions. Remove one to continue:
+            </p>
+            <div className="flex flex-col gap-2">
+              <button
+                onClick={() => resolveContradiction("strength")}
+                className="px-4 py-2 rounded-lg text-sm font-medium border border-slate-300 text-slate-700 hover:bg-slate-50 transition-standard"
+              >
+                Remove from Strengths
+              </button>
+              <button
+                onClick={() => resolveContradiction("weakness")}
+                className="px-4 py-2 rounded-lg text-sm font-medium border border-slate-300 text-slate-700 hover:bg-slate-50 transition-standard"
+              >
+                Remove from Areas of Improvement
+              </button>
+            </div>
+          </Card>
+        </div>
+      )}
 
       {showJunkConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">

@@ -109,6 +109,27 @@ export const WEAKNESS_TAGS = [
   "Needs to adapt better to changing priorities",
 ];
 
+// Mirrors backend/src/services/dataQuality.js's CONTRADICTORY_TAG_PAIRS
+// exactly (same duplication pattern as STRENGTH_TAGS/WEAKNESS_TAGS above —
+// any change here must be mirrored there, and vice versa). Curated pairs of
+// (strength tag, weakness tag) that describe the SAME underlying thing from
+// opposite directions — two other plausible-looking pairs were deliberately
+// left out after checking them against real data, since they turned out to
+// describe genuinely compatible, real feedback rather than a contradiction.
+// Used by EvaluatePage to warn before submit, same spirit as the
+// non-substantive/incomplete suggestion check.
+export const CONTRADICTORY_TAG_PAIRS = [
+  ["Manages work efficiently and consistently meets deadlines", "Needs to improve time management and meet deadlines"],
+  ["Delivers high-quality work", "Needs to increase attention to detail to improve work quality"],
+  ["Communicates clearly and is approachable", "Needs to improve communication skills"],
+  ["Has strong project knowledge", "Needs to deepen understanding of project concepts"],
+  ["Shows initiative and works proactively", "Needs to take more initiative and work with greater autonomy"],
+  ["Shows strong leadership", "Needs to improve team management and be unbiased in the team"],
+  ["Receptive to feedback and is a quick learner", "Needs to be more receptive to constructive feedback"],
+  ["Good with Excel and other technical skills", "Needs to work on Excel and Analytical skills"],
+  ["Adapts well to changing requirements", "Needs to adapt better to changing priorities"],
+];
+
 // Type-ahead suggestions for the free-text Improvement Suggestion box — only
 // ever surfaced once the user starts typing (never shown up front), and
 // never block or replace free typing; see EvaluatePage's suggestion
