@@ -86,6 +86,7 @@ export default function AnalyticsPage() {
   const [analyticsField, setAnalyticsField] = useState("");
   const [expandedTagList, setExpandedTagList] = useState(null); // "strengths" | "weaknesses" | null
   const [expandedTrendChart, setExpandedTrendChart] = useState(null); // "strengths" | "weaknesses" | null
+  const [quadrantExpanded, setQuadrantExpanded] = useState(false);
   useEffect(() => {
     if (weeks.length && selectedWeekIds.length === 0) {
       // Prefer the currently open week — falling back to the most recently
@@ -580,7 +581,24 @@ export default function AnalyticsPage() {
                   not because their own numbers did.
                 </p>
               </CalcGuide>
-              {quadrantQuery.isLoading ? <Spinner /> : quadrantQuery.isError ? <ErrorBanner message="Failed to load quadrant data" /> : <QuadrantPlot points={quadrantQuery.data.points} />}
+              {quadrantQuery.isLoading ? (
+                <Spinner />
+              ) : quadrantQuery.isError ? (
+                <ErrorBanner message="Failed to load quadrant data" />
+              ) : (
+                <>
+                  <QuadrantPlot points={quadrantQuery.data.points} onExpand={() => setQuadrantExpanded(true)} />
+                  {quadrantExpanded && (
+                    <Modal
+                      title="Quadrant Analysis — Performance vs Sentiment"
+                      onClose={() => setQuadrantExpanded(false)}
+                      widthClass="max-w-3xl"
+                    >
+                      <QuadrantPlot points={quadrantQuery.data.points} height={420} />
+                    </Modal>
+                  )}
+                </>
+              )}
             </Card>
             )}
           </div>
