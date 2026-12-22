@@ -179,14 +179,37 @@ function AttentionSignalsCard({ weeks, user }) {
   const signalsQuery = useQuery({
     queryKey: ["dashboardSignals", asOfWeekId],
     queryFn: () => analyticsApi.dashboardSignals(asOfWeekId),
-    // Hidden-for-everyone-else is the expected non-admin-only state once a
-    // Master Admin switches this off — skip the fetch (which would 403)
-    // rather than showing an error for something not actually broken.
-    enabled: asOfWeekId !== null && (isMasterAdmin || enabled),
+    // Hidden is the expected state once it's switched off (including for
+    // the Master Admin themselves, e.g. right before a client demo) —
+    // skip the fetch (which would 403) rather than showing an error for
+    // something not actually broken.
+    enabled: asOfWeekId !== null && enabled,
   });
 
   if (scoredWeeks.length === 0) return null;
-  if (!isMasterAdmin && !enabled) return null;
+  // Not rendered at all for anyone this card is hidden from and who also
+  // can't turn it back on — the header (with the toggle) stays visible
+  // below for the Master Admin specifically, so hiding it from themselves
+  // never strands them without a way back in.
+  if (!enabled && !isMasterAdmin) return null;
+
+  if (!enabled) {
+    return (
+      <Card className="p-5">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <h2 className="text-sm font-semibold text-slate-800">Attention & Recognition Signals</h2>
+          <VisibilityToggle
+            enabled={enabled}
+            pending={visibilityMutation.isPending}
+            onToggle={() => visibilityMutation.mutate({ dashboardAttentionSignals: !enabled })}
+          />
+        </div>
+        <p className="text-xs text-slate-400 mt-2">
+          Hidden right now — including from you. Switch it back on above to view it again.
+        </p>
+      </Card>
+    );
+  }
 
   // Not just isLoading: while asOfWeekId is still null (before the effect
   // above sets it), the query is enabled:false and has never fetched — in

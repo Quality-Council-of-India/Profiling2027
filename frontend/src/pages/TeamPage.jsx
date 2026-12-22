@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../context/AuthContext.jsx";
 import { weeksApi, scoresApi, adminApi } from "../api/endpoints.js";
-import { Card, Spinner, ErrorBanner, EmptyState, Badge, RefreshButton, VisibilityToggle } from "../components/ui.jsx";
+import { Card, Spinner, ErrorBanner, EmptyState, Badge, RefreshButton } from "../components/ui.jsx";
 import { ROLE_LABELS, ROLE_COLORS } from "../utils/constants.js";
 
 /**
@@ -14,18 +14,17 @@ import { ROLE_LABELS, ROLE_COLORS } from "../utils/constants.js";
  */
 export default function TeamPage() {
   const { user } = useAuth();
-  const isMasterAdmin = !!user.is_master_admin;
   const queryClient = useQueryClient();
   const weeksQuery = useQuery({ queryKey: ["weeks"], queryFn: weeksApi.list });
   const weeks = weeksQuery.data || [];
 
   const visibilityQuery = useQuery({ queryKey: ["visibilitySettings"], queryFn: adminApi.visibilitySettings });
   const visibility = visibilityQuery.data || {};
-  const tabEnabled = visibility.teamViewTab !== false;
-  const visibilityMutation = useMutation({
-    mutationFn: (patch) => adminApi.setVisibilitySettings(patch),
-    onSuccess: (settings) => queryClient.setQueryData(["visibilitySettings"], settings),
-  });
+  // Per-role switch, not a single on/off — the Master Admin isn't
+  // exempted, so it respects whatever their own role (e.g. admin) is set
+  // to, same as everyone else. Admin Panel's Team View Visibility section
+  // is where this gets turned back on, since it's never itself hidden.
+  const hiddenForMe = (visibility.teamViewHiddenRoles || []).includes(user.role);
 
   const [weekId, setWeekId] = useState(null);
   useEffect(() => {
@@ -38,14 +37,23 @@ export default function TeamPage() {
   const teamQuery = useQuery({
     queryKey: ["team", weekId],
     queryFn: () => scoresApi.team(weekId),
-    // Hidden-for-everyone-else is the expected non-Master-Admin state once
-    // it's switched off — skip the fetch (which would 403) rather than
-    // showing an error for something not actually broken.
-    enabled: !!weekId && (isMasterAdmin || tabEnabled),
+    // Hidden is the expected state once it's switched off for this role —
+    // skip the fetch (which would 403) rather than showing an error for
+    // something not actually broken.
+    enabled: !!weekId && !hiddenForMe,
   });
 
-  if (!isMasterAdmin && !tabEnabled) {
-    return <EmptyState title="Team View is currently hidden" message="Ask your Master Admin to re-enable it." />;
+  if (hiddenForMe) {
+    return (
+      <EmptyState
+        title="Team View is currently hidden"
+        message={
+          user.is_master_admin
+            ? "You've hidden it for your own role — turn it back on from Admin Panel \u2192 Team View Visibility."
+            : "Ask your Master Admin to re-enable it."
+        }
+      />
+    );
   }
 
   if (weeksQuery.isLoading) return <Spinner />;
@@ -87,14 +95,6 @@ export default function TeamPage() {
           />
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          {isMasterAdmin && (
-            <VisibilityToggle
-              enabled={tabEnabled}
-              pending={visibilityMutation.isPending}
-              onToggle={() => visibilityMutation.mutate({ teamViewTab: !tabEnabled })}
-              hiddenLabel="Hidden tab"
-            />
-          )}
           <select
             value={weekId}
             onChange={(e) => setWeekId(Number(e.target.value))}

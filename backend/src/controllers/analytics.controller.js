@@ -89,7 +89,17 @@ export async function quadrant(req, res) {
   const ctx = await requireAggregateAccess(req, res);
   if (!ctx) return;
   const data = await getQuadrantData(req.user.project_id, ctx.weekIds, ctx.scope, parseFieldParam(req));
-  res.json({ weeks: ctx.weeks, points: data });
+  const project = await prisma.project.findUnique({ where: { id: req.user.project_id } });
+  // Swapped out server-side, not just hidden in the UI, so a real name
+  // never goes out over the wire while this is off (e.g. right before a
+  // client demo) — sorted first so the placeholder numbering is stable
+  // rather than shuffling on every refetch.
+  const points = project.quadrant_names_enabled
+    ? data
+    : [...data]
+        .sort((a, b) => a.id - b.id)
+        .map((p, i) => ({ ...p, name: `Team Member ${i + 1}` }));
+  res.json({ weeks: ctx.weeks, points });
 }
 
 export async function parameterAlignment(req, res) {
@@ -341,15 +351,14 @@ export async function peerTrend(req, res) {
  * the latest scored week.
  */
 export async function dashboardSignals(req, res) {
-  // The Master Admin can switch this card off project-wide (e.g. before a
-  // client demo) but always keeps seeing it themselves, same convention as
-  // the Analytics cards' visibility toggle — otherwise they'd have no way
-  // to tell it's hidden rather than just empty.
-  if (!req.user.is_master_admin) {
-    const project = await prisma.project.findUnique({ where: { id: req.user.project_id } });
-    if (!project.dashboard_attention_signals_enabled) {
-      return res.status(403).json({ error: "This view has been hidden by the Master Admin" });
-    }
+  // Unlike the Analytics cards' toggle, this one hides the data from the
+  // Master Admin too when off (e.g. right before a client demo, with the
+  // Master Admin's own account on screen) — so the block applies
+  // regardless of who's asking. Only the ON/OFF SWITCH itself stays
+  // Master-Admin-only (see setVisibilityToggleSettings).
+  const project = await prisma.project.findUnique({ where: { id: req.user.project_id } });
+  if (!project.dashboard_attention_signals_enabled) {
+    return res.status(403).json({ error: "This view is currently hidden" });
   }
   const asOfWeekId = req.query.asOf ? Number(req.query.asOf) : undefined;
   const signals = await getDashboardSignals(req.user.project_id, asOfWeekId);

@@ -19,11 +19,12 @@ export function getNavItems(user, visibility = {}) {
   const isAdmin = user.role === "admin";
   const isLead = ["casu_lead", "project_lead"].includes(user.role);
   const isAnchor = ["group_anchor", "casu_anchor"].includes(user.role);
-  // The Master Admin can hide the whole Team View tab project-wide (e.g.
-  // before a client demo) but always keeps seeing it themselves, so they
-  // never lose track of it being switched off — same convention as the
-  // Analytics tab's per-card visibility toggle.
-  const teamViewHidden = visibility.teamViewTab === false && !user.is_master_admin;
+  // Per-role switch (e.g. before a client demo) — unlike the Analytics
+  // tab's per-card toggle, the Master Admin isn't exempted here: if their
+  // own role is in the hidden list, Team View disappears from their
+  // sidebar too (Admin Panel, which this never hides, is where they turn
+  // it back on).
+  const teamViewHidden = (visibility.teamViewHiddenRoles || []).includes(user.role);
 
   return [
     {

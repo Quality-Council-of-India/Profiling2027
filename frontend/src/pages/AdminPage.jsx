@@ -9,6 +9,7 @@ import RosterManager from "../components/RosterManager.jsx";
 import PasswordManager from "../components/PasswordManager.jsx";
 import RawDataBrowser from "../components/RawDataBrowser.jsx";
 import AdminAccessManager from "../components/AdminAccessManager.jsx";
+import VisibilityManager from "../components/VisibilityManager.jsx";
 
 const PREVIEWABLE_ROLES = ["profiler", "group_anchor", "casu_anchor", "casu_lead", "project_lead"];
 
@@ -231,6 +232,7 @@ export default function AdminPage() {
         </Modal>
       )}
 
+      {user?.is_master_admin && <VisibilityManager />}
       {user?.is_master_admin && <AdminAccessManager />}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
