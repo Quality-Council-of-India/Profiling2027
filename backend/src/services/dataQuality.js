@@ -24,7 +24,6 @@ const CONTRADICTORY_TAG_PAIRS = [
   ["Communicates clearly and is approachable", "Needs to improve communication skills"],
   ["Has strong project knowledge", "Needs to deepen understanding of project concepts"],
   ["Shows initiative and works proactively", "Needs to take more initiative and work with greater autonomy"],
-  ["Shows strong leadership", "Needs to improve team management and be unbiased in the team"],
   ["Receptive to feedback and is a quick learner", "Needs to be more receptive to constructive feedback"],
   ["Good with Excel and other technical skills", "Needs to work on Excel and Analytical skills"],
   ["Adapts well to changing requirements", "Needs to adapt better to changing priorities"],

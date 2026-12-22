@@ -16,6 +16,7 @@ import { notify, getActiveNonAdminIds, getAdminIds } from "../services/notificat
 import { sendMail } from "../services/mailer.js";
 import { resolveRecipients, broadcastEmailBody } from "../services/broadcast.js";
 import { ANALYTICS_CARDS, ANALYTICS_CARD_KEYS, pickAnalyticsCardSettings } from "../utils/analyticsCards.js";
+import { VISIBILITY_TOGGLES, VISIBILITY_TOGGLE_KEYS, pickVisibilityToggleSettings } from "../utils/visibilityToggles.js";
 
 const EXPORTABLE_TABLES = ["self_evaluations", "peer_evaluations"];
 const setPasswordSchema = z.object({ password: z.string().min(8) });
@@ -362,6 +363,49 @@ export async function setAnalyticsCardSettings(req, res, next) {
   } catch (err) {
     if (err.name === "ZodError") {
       return res.status(400).json({ error: "Body must be a partial map of analytics card keys to booleans" });
+    }
+    next(err);
+  }
+}
+
+const visibilityToggleSettingsSchema = z
+  .object(Object.fromEntries(VISIBILITY_TOGGLE_KEYS.map((k) => [k, z.boolean().optional()])))
+  .refine((body) => Object.values(body).some((v) => v !== undefined), {
+    message: "Provide at least one visibility key to update",
+  });
+
+/**
+ * Which of the Dashboard's Attention & Recognition Signals / Team View tab
+ * the Master Admin currently has switched on — read by every role (same
+ * reasoning as analyticsCardSettings: not sensitive on its own, and the
+ * frontend needs it before it knows whether to render the nav item/card
+ * at all).
+ */
+export async function visibilityToggleSettings(req, res) {
+  const project = await prisma.project.findUnique({ where: { id: req.user.project_id } });
+  res.json({ settings: pickVisibilityToggleSettings(project) });
+}
+
+/**
+ * Master-Admin-only: switches the Dashboard's Attention & Recognition
+ * Signals card and/or the Team View tab on or off for the whole project —
+ * meant for hiding views that name real individuals' performance data
+ * before an audience (e.g. a client demo) who shouldn't see them, without
+ * touching any underlying data. Body is a partial object of
+ * { [toggleKey]: boolean } — only the keys present are changed.
+ */
+export async function setVisibilityToggleSettings(req, res, next) {
+  try {
+    const body = visibilityToggleSettingsSchema.parse(req.body);
+    const data = {};
+    for (const { key, column } of VISIBILITY_TOGGLES) {
+      if (body[key] !== undefined) data[column] = body[key];
+    }
+    const updated = await prisma.project.update({ where: { id: req.user.project_id }, data });
+    res.json({ settings: pickVisibilityToggleSettings(updated) });
+  } catch (err) {
+    if (err.name === "ZodError") {
+      return res.status(400).json({ error: "Body must be a partial map of visibility keys to booleans" });
     }
     next(err);
   }

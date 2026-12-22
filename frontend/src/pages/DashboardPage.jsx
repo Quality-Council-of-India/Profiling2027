@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
-import { weeksApi, evaluationsApi, scoresApi, analyticsApi, downloadExport } from "../api/endpoints.js";
-import { Card, StatCard, Spinner, ErrorBanner, RefreshButton } from "../components/ui.jsx";
+import { weeksApi, evaluationsApi, scoresApi, analyticsApi, adminApi, downloadExport } from "../api/endpoints.js";
+import { Card, StatCard, Spinner, ErrorBanner, RefreshButton, VisibilityToggle } from "../components/ui.jsx";
 import RadarComparison from "../components/charts/RadarComparison.jsx";
 import { ComplianceIcon, AnalyticsIcon, AdminIcon } from "../components/icons.jsx";
 import { ACCENT, ROLE_LABELS } from "../utils/constants.js";
@@ -64,7 +64,7 @@ export default function DashboardPage() {
       </div>
 
       {user.role === "admin" ? (
-        <AdminSummary weeks={weeks} openWeek={openWeek} />
+        <AdminSummary weeks={weeks} openWeek={openWeek} user={user} />
       ) : (
         <ProfessionalSummary user={user} weeks={weeks} openWeek={openWeek} />
       )}
@@ -72,7 +72,7 @@ export default function DashboardPage() {
   );
 }
 
-function AdminSummary({ weeks, openWeek }) {
+function AdminSummary({ weeks, openWeek, user }) {
   const closedCount = weeks.filter((w) => w.status === "closed").length;
   const upcomingCount = weeks.filter((w) => w.status === "upcoming").length;
 
@@ -88,7 +88,7 @@ function AdminSummary({ weeks, openWeek }) {
         <QuickLink to="/analytics" Icon={AnalyticsIcon} title="Analytics" desc="Field heatmaps, SAPA distribution, quadrant plot" />
         <QuickLink to="/admin" Icon={AdminIcon} title="Admin Panel" desc="Open/close weeks, import roster, export scores" />
       </div>
-      <AttentionSignalsCard weeks={weeks} />
+      <AttentionSignalsCard weeks={weeks} user={user} />
     </>
   );
 }
@@ -157,7 +157,9 @@ function declineLine(p) {
  * data doesn't change, recomputing it later gives the same answer it
  * would have at the time.
  */
-function AttentionSignalsCard({ weeks }) {
+function AttentionSignalsCard({ weeks, user }) {
+  const isMasterAdmin = !!user.is_master_admin;
+  const queryClient = useQueryClient();
   const scoredWeeks = weeks.filter((w) => w.status !== "upcoming");
   const [asOfWeekId, setAsOfWeekId] = useState(null);
   useEffect(() => {
@@ -166,13 +168,25 @@ function AttentionSignalsCard({ weeks }) {
     }
   }, [scoredWeeks, asOfWeekId]);
 
+  const visibilityQuery = useQuery({ queryKey: ["visibilitySettings"], queryFn: adminApi.visibilitySettings });
+  const visibility = visibilityQuery.data || {};
+  const enabled = visibility.dashboardAttentionSignals !== false;
+  const visibilityMutation = useMutation({
+    mutationFn: (patch) => adminApi.setVisibilitySettings(patch),
+    onSuccess: (settings) => queryClient.setQueryData(["visibilitySettings"], settings),
+  });
+
   const signalsQuery = useQuery({
     queryKey: ["dashboardSignals", asOfWeekId],
     queryFn: () => analyticsApi.dashboardSignals(asOfWeekId),
-    enabled: asOfWeekId !== null,
+    // Hidden-for-everyone-else is the expected non-admin-only state once a
+    // Master Admin switches this off — skip the fetch (which would 403)
+    // rather than showing an error for something not actually broken.
+    enabled: asOfWeekId !== null && (isMasterAdmin || enabled),
   });
 
   if (scoredWeeks.length === 0) return null;
+  if (!isMasterAdmin && !enabled) return null;
 
   // Not just isLoading: while asOfWeekId is still null (before the effect
   // above sets it), the query is enabled:false and has never fetched — in
@@ -210,17 +224,26 @@ function AttentionSignalsCard({ weeks }) {
     <Card className="p-5">
       <div className="flex items-center justify-between flex-wrap gap-2 mb-1">
         <h2 className="text-sm font-semibold text-slate-800">Attention & Recognition Signals</h2>
-        <select
-          value={asOfWeekId ?? ""}
-          onChange={(e) => setAsOfWeekId(Number(e.target.value))}
-          className="px-2.5 py-1 border border-slate-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent transition-standard"
-        >
-          {scoredWeeks.map((w) => (
-            <option key={w.id} value={w.id}>
-              As of {w.label}
-            </option>
-          ))}
-        </select>
+        <div className="flex items-center gap-2 flex-wrap">
+          {isMasterAdmin && (
+            <VisibilityToggle
+              enabled={enabled}
+              pending={visibilityMutation.isPending}
+              onToggle={() => visibilityMutation.mutate({ dashboardAttentionSignals: !enabled })}
+            />
+          )}
+          <select
+            value={asOfWeekId ?? ""}
+            onChange={(e) => setAsOfWeekId(Number(e.target.value))}
+            className="px-2.5 py-1 border border-slate-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent transition-standard"
+          >
+            {scoredWeeks.map((w) => (
+              <option key={w.id} value={w.id}>
+                As of {w.label}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
       <p className="text-xs text-slate-500 mb-4">Visible to Admins only — patterns worth a look before the next week opens.</p>
 

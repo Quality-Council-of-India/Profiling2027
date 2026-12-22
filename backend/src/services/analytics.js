@@ -510,14 +510,52 @@ const NON_SUBSTANTIVE_WORDS = new Set([
   "specific", "particular", "far", "concern", "issue",
 ]);
 
+// Derivational suffixes that leave the same underlying idea across
+// different grammatical forms of it — "confident"/"confidence",
+// "communicate"/"communication", "interact"/"interactive" — which a
+// plural-only stem treats as entirely unrelated tokens. That fragments
+// clustering in two ways: two suggestions that are really the same idea
+// end up as separate "Unique" entries instead of one, and a suggestion
+// that really restates a fixed Weakness tag (e.g. "communicate clearly" vs
+// "Needs to improve communication skills") fails to match it at all.
+// Longest suffix first, and only ever STRIPPED (never replaced with
+// another ending) — the output only has to be an internally consistent
+// id for "same root", never a real word, so correctness here means two
+// forms of one idea collapse to the same token, not that the token reads
+// naturally. This is a coarse single-pass heuristic tuned to this
+// dataset's vocabulary, not a general-purpose stemmer.
+const DERIVATIONAL_SUFFIXES = [
+  "ational", "ization", "isation", "iveness", "fulness", "ousness",
+  "ability", "ibility", "ements", "ement", "ments", "ment",
+  "ingly", "edly", "ancy", "ency", "ative", "ition",
+  "ation", "ence", "ance", "ing", "ent", "ant", "ive", "ate",
+];
+
 // Naive plural stripping (e.g. "suggestions" -> "suggestion", "deadlines" ->
 // "deadline") so a singular/plural mismatch alone doesn't stop two otherwise
 // identically-worded suggestions from clustering together. Only applied to
 // longer words, and never to words already ending "ss", to avoid mangling
 // short unrelated words.
 function stemWord(word) {
-  return word.length >= 5 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word;
+  let w = word.length >= 5 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word;
+  for (const suffix of DERIVATIONAL_SUFFIXES) {
+    if (w.length - suffix.length >= 3 && w.endsWith(suffix)) {
+      w = w.slice(0, -suffix.length);
+      break;
+    }
+  }
+  // A single trailing silent "e" left over (share/shared, improve/
+  // improvement) is dropped last so both forms land on the same root.
+  if (w.length >= 5 && w.endsWith("e")) w = w.slice(0, -1);
+  return w;
 }
+
+// isNonSubstantiveToken below compares an already-stemmed token (every
+// token coming out of tokenizeSuggestion is) against this list — so the
+// list itself has to be stemmed the same way, or stemming a word like
+// "nothing"/"comment"/"excellent" down to "noth"/"comm"/"excell" would
+// make it silently stop matching its own un-stemmed entry here.
+const STEMMED_NON_SUBSTANTIVE_WORDS = new Set([...NON_SUBSTANTIVE_WORDS].map(stemWord));
 
 export function tokenizeSuggestion(text) {
   const words = text.toLowerCase().match(/[a-z']+/g) || [];
@@ -587,8 +625,12 @@ function looksLikeGibberish(token) {
  */
 function isNonSubstantiveToken(token) {
   return (
-    NON_SUBSTANTIVE_WORDS.has(token) ||
+    STEMMED_NON_SUBSTANTIVE_WORDS.has(token) ||
     looksLikeGibberish(token) ||
+    // Typo-catching stays against the RAW words, not the stemmed ones —
+    // a typo like "Nothjng" rarely lands on a clean suffix boundary, so
+    // it reaches here un-stemmed and still needs the real word to diff
+    // against.
     [...NON_SUBSTANTIVE_WORDS].some((w) => withinEditDistanceOne(token, w))
   );
 }

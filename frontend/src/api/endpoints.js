@@ -118,6 +118,9 @@ export const adminApi = {
     api.patch(`/admin/users/${userId}/data-quality-access`, { can_view_data_quality }).then((r) => r.data),
   setAnalyticsCardSettings: (settings) =>
     api.patch("/admin/analytics-card-settings", settings).then((r) => r.data.settings),
+  visibilitySettings: () => api.get("/admin/visibility-settings").then((r) => r.data.settings),
+  setVisibilitySettings: (settings) =>
+    api.patch("/admin/visibility-settings", settings).then((r) => r.data.settings),
   sendBroadcastEmail: (payload) => api.post("/admin/broadcast-email", payload).then((r) => r.data),
   listEmailBroadcasts: () => api.get("/admin/broadcast-email").then((r) => r.data.broadcasts),
   setUserPassword: (userId, password) =>

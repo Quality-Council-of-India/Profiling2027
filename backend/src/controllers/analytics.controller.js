@@ -341,6 +341,16 @@ export async function peerTrend(req, res) {
  * the latest scored week.
  */
 export async function dashboardSignals(req, res) {
+  // The Master Admin can switch this card off project-wide (e.g. before a
+  // client demo) but always keeps seeing it themselves, same convention as
+  // the Analytics cards' visibility toggle — otherwise they'd have no way
+  // to tell it's hidden rather than just empty.
+  if (!req.user.is_master_admin) {
+    const project = await prisma.project.findUnique({ where: { id: req.user.project_id } });
+    if (!project.dashboard_attention_signals_enabled) {
+      return res.status(403).json({ error: "This view has been hidden by the Master Admin" });
+    }
+  }
   const asOfWeekId = req.query.asOf ? Number(req.query.asOf) : undefined;
   const signals = await getDashboardSignals(req.user.project_id, asOfWeekId);
   res.json(signals);

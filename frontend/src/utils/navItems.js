@@ -15,10 +15,15 @@ import {
 /** Single source of truth for the sidebar's nav list, shared with the
  * onboarding tour so both always agree on what's actually visible for a
  * given role. */
-export function getNavItems(user) {
+export function getNavItems(user, visibility = {}) {
   const isAdmin = user.role === "admin";
   const isLead = ["casu_lead", "project_lead"].includes(user.role);
   const isAnchor = ["group_anchor", "casu_anchor"].includes(user.role);
+  // The Master Admin can hide the whole Team View tab project-wide (e.g.
+  // before a client demo) but always keeps seeing it themselves, so they
+  // never lose track of it being switched off — same convention as the
+  // Analytics tab's per-card visibility toggle.
+  const teamViewHidden = visibility.teamViewTab === false && !user.is_master_admin;
 
   return [
     {
@@ -46,7 +51,7 @@ export function getNavItems(user) {
       to: "/team",
       label: "Team View",
       Icon: TeamIcon,
-      show: isAnchor || isLead || isAdmin,
+      show: (isAnchor || isLead || isAdmin) && !teamViewHidden,
       tourText: "See how the people you oversee are scoring and whether they've completed their evaluations.",
     },
     {
