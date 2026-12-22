@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
+import { adminApi } from "../api/endpoints.js";
 import { ROLE_LABELS, AZURE } from "../utils/constants.js";
 import { getNavItems } from "../utils/navItems.js";
 import AboutProfileModal from "./AboutProfileModal.jsx";
@@ -9,6 +11,10 @@ export default function Sidebar() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [showProfile, setShowProfile] = useState(false);
+  // Only affects whether the Team View link shows at all — not sensitive,
+  // so it's fine to fetch for every role, same as the Analytics cards'
+  // settings.
+  const visibilityQuery = useQuery({ queryKey: ["visibilitySettings"], queryFn: adminApi.visibilitySettings });
 
   // Navigate explicitly (with no `state`) instead of letting ProtectedRoute's
   // post-logout redirect carry the current path forward as `state.from` —
@@ -19,7 +25,7 @@ export default function Sidebar() {
     navigate("/login", { replace: true });
   }
 
-  const navItems = getNavItems(user);
+  const navItems = getNavItems(user, visibilityQuery.data || {});
 
   return (
     <div

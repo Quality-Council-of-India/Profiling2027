@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { useAuth } from "../context/AuthContext.jsx";
 import { weeksApi, scoresApi, analyticsApi, adminApi } from "../api/endpoints.js";
-import { Card, StatCard, Spinner, ErrorBanner, EmptyState, RefreshButton, ToggleSwitch } from "../components/ui.jsx";
+import { Card, StatCard, Spinner, ErrorBanner, EmptyState, RefreshButton, ToggleSwitch, Modal } from "../components/ui.jsx";
 import WeekSelector from "../components/WeekSelector.jsx";
 import RankingCard from "../components/RankingCard.jsx";
 import FieldStandingCard from "../components/FieldStandingCard.jsx";
@@ -84,6 +84,7 @@ export default function AnalyticsPage() {
   // and Team Momentum cards are unaffected: they already show every field
   // (Heatmap) or don't break down by field at all (Team Momentum).
   const [analyticsField, setAnalyticsField] = useState("");
+  const [expandedTagList, setExpandedTagList] = useState(null); // "strengths" | "weaknesses" | null
   useEffect(() => {
     if (weeks.length && selectedWeekIds.length === 0) {
       // Prefer the currently open week — falling back to the most recently
@@ -682,15 +683,39 @@ export default function AnalyticsPage() {
                 <>
                   <TeamTagsCallout strengths={teamTagsQuery.data.strengths} weaknesses={teamTagsQuery.data.weaknesses} />
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <p className="text-xs font-medium text-green-700 uppercase tracking-wide mb-2">Top Strengths</p>
-                      <TagRankBars items={teamTagsQuery.data.strengths} color="#22C55E" />
-                    </div>
-                    <div>
-                      <p className="text-xs font-medium text-red-700 uppercase tracking-wide mb-2">Top Areas of Improvement</p>
-                      <TagRankBars items={teamTagsQuery.data.weaknesses} color="#EF4444" />
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setExpandedTagList("strengths")}
+                      className="text-left rounded-lg p-2 -m-2 hover:bg-slate-50 transition-standard"
+                    >
+                      <p className="text-xs font-medium text-green-700 uppercase tracking-wide mb-2">
+                        Top Strengths <span className="text-slate-400 normal-case font-normal">— click to expand</span>
+                      </p>
+                      <TagRankBars items={teamTagsQuery.data.strengths} color="#22C55E" compact />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExpandedTagList("weaknesses")}
+                      className="text-left rounded-lg p-2 -m-2 hover:bg-slate-50 transition-standard"
+                    >
+                      <p className="text-xs font-medium text-red-700 uppercase tracking-wide mb-2">
+                        Top Areas of Improvement <span className="text-slate-400 normal-case font-normal">— click to expand</span>
+                      </p>
+                      <TagRankBars items={teamTagsQuery.data.weaknesses} color="#EF4444" compact />
+                    </button>
                   </div>
+                  {expandedTagList && (
+                    <Modal
+                      title={expandedTagList === "strengths" ? "Top Strengths" : "Top Areas of Improvement"}
+                      onClose={() => setExpandedTagList(null)}
+                      widthClass="max-w-2xl"
+                    >
+                      <TagRankBars
+                        items={teamTagsQuery.data[expandedTagList]}
+                        color={expandedTagList === "strengths" ? "#22C55E" : "#EF4444"}
+                      />
+                    </Modal>
+                  )}
                   {isMulti && (
                     <div className="mt-5 pt-4 border-t border-slate-100">
                       <p className="text-xs font-medium text-slate-600 mb-2">
@@ -1079,7 +1104,11 @@ function FocusRawGroup({ title, color, count, pct, texts }) {
   );
 }
 
-function TagRankBars({ items, color }) {
+/** compact: used for the small in-card preview, where space is tight —
+ * clips each tag to one line so the list stays scannable; the modal
+ * opened by clicking it (see "click to expand" above) renders the same
+ * list without `compact`, showing every tag's full wording in full. */
+function TagRankBars({ items, color, compact = false }) {
   if (!items || items.length === 0) {
     return <p className="text-xs text-slate-400">No tags selected in this range.</p>;
   }
@@ -1088,8 +1117,8 @@ function TagRankBars({ items, color }) {
     <div className="space-y-3">
       {items.map((t) => (
         <div key={t.tag}>
-          <div className="flex items-start justify-between gap-2 mb-1">
-            <span className="text-xs text-slate-700 leading-snug">{t.tag}</span>
+          <div className={`flex items-start justify-between gap-2 mb-1 ${compact ? "min-w-0" : ""}`}>
+            <span className={`text-xs text-slate-700 ${compact ? "truncate min-w-0" : "leading-snug"}`}>{t.tag}</span>
             <span className="text-xs text-slate-400 flex-shrink-0">{t.count} · {formatPct(t.pct, t.count)}</span>
           </div>
           <div className="w-full bg-slate-100 rounded-full h-1.5">

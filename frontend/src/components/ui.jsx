@@ -168,6 +168,27 @@ export function ToggleSwitch({ checked, onChange, disabled = false, label }) {
   );
 }
 
+/** Master-Admin-only on/off switch for a view that shows real, named
+ * individual data — off hides it project-wide for everyone else; the
+ * Master Admin keeps seeing it regardless, with this control, so it's
+ * never possible to lose track of what's hidden. Same idea as the
+ * Analytics tab's per-card visibility toggle, just reusable outside it. */
+export function VisibilityToggle({ enabled, pending, onToggle, hiddenLabel = "Hidden" }) {
+  return (
+    <span className="flex items-center gap-1.5 flex-shrink-0">
+      <span className={`text-[10px] font-medium uppercase tracking-wide ${enabled ? "text-emerald-600" : "text-slate-400"}`}>
+        {enabled ? "Visible to all" : hiddenLabel}
+      </span>
+      <ToggleSwitch
+        checked={enabled}
+        onChange={onToggle}
+        disabled={pending}
+        label={enabled ? "Hide this from everyone else" : "Show this to everyone"}
+      />
+    </span>
+  );
+}
+
 export function EmptyState({ icon = "○", title, message }) {
   return (
     <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">

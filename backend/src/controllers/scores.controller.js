@@ -136,6 +136,16 @@ export async function getTeamScores(req, res) {
     return res.status(403).json({ error: "Your role does not have a Team View" });
   }
 
+  // The Master Admin can switch the whole tab off project-wide (e.g.
+  // before a client demo) but always keeps their own access, same
+  // convention as the Analytics cards' visibility toggle.
+  if (!req.user.is_master_admin) {
+    const project = await prisma.project.findFirst({ where: { id: req.user.project_id } });
+    if (!project.team_view_tab_enabled) {
+      return res.status(403).json({ error: "Team View has been hidden by the Master Admin" });
+    }
+  }
+
   const week = await prisma.week.findFirst({
     where: { id: weekId, project_id: req.user.project_id },
   });
