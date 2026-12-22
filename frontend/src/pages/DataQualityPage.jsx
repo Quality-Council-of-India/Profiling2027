@@ -6,7 +6,7 @@ import { ROLE_LABELS, ROLE_COLORS, PARAM_FIELDS, TRAJECTORY_LABELS, FIELDS } fro
 import { FlagIcon } from "../components/icons.jsx";
 
 const SIGNAL_LABELS = {
-  floorFlat: "Floor-flat scores",
+  flatScore: "Flat score (1-5) across all parameters",
   contradictoryPair: "Contradictory tags",
   mismatch: "Extreme score + opposite trajectory",
   junkSuggestion: "Non-substantive suggestion",
@@ -16,7 +16,7 @@ const ROLE_OPTIONS = Object.entries(ROLE_LABELS).filter(([k]) => k !== "admin");
 
 const SIGNAL_OPTIONS = [
   { value: "", label: "Any signal" },
-  { value: "floorFlat", label: "Floor-flat scores" },
+  { value: "flatScore", label: "Flat score (1-5) across all parameters" },
   { value: "contradictoryPair", label: "Contradictory tags" },
   { value: "mismatch", label: "Extreme score + opposite trajectory" },
 ];

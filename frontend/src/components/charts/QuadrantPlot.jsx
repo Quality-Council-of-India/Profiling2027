@@ -27,7 +27,7 @@ function rankSplit(points, key) {
 }
 
 // points: [{ id, name, role, field, performance (0-49), sentiment [-1, 1] }]
-export default function QuadrantPlot({ points, height = 280 }) {
+export default function QuadrantPlot({ points, height = 280, onExpand }) {
   const [expandedKey, setExpandedKey] = useState(null);
   const { highIds: highPerfIds, boundaryValue: performanceBoundary } = rankSplit(points, "performance");
   const { highIds: highSentIds, boundaryValue: sentimentBoundary } = rankSplit(points, "sentiment");
@@ -35,15 +35,15 @@ export default function QuadrantPlot({ points, height = 280 }) {
   const isHighSent = (p) => highSentIds.has(p.id);
 
   // Labels describe RELATIVE standing within this team, never an absolute
-  // judgment — on this team, even "Relatively Lower Standing" sits well
-  // above the scale's actual floor (see the rankSplit note above). Keep
-  // that framing in mind if these wordings ever change: avoid anything
-  // that reads as a verdict on an individual in isolation.
+  // judgment — on this team, even "Needs Support" sits well above the
+  // scale's actual floor (see the rankSplit note above). Keep that framing
+  // in mind if these wordings ever change: short and simple is good, but
+  // avoid anything that reads as a verdict on an individual in isolation.
   const QUADRANTS = [
     { key: "star", label: "Star Performers", accent: "#22C55E", test: (p) => isHighPerf(p) && isHighSent(p) },
-    { key: "wellLiked", label: "Positive Sentiment, Developing Output", accent: "#3B82F6", test: (p) => !isHighPerf(p) && isHighSent(p) },
-    { key: "atRisk", label: "Relatively Lower Standing", accent: "#EF4444", test: (p) => !isHighPerf(p) && !isHighSent(p) },
-    { key: "toxic", label: "Strong Output, Limited Recognition", accent: "#F97316", test: (p) => isHighPerf(p) && !isHighSent(p) },
+    { key: "wellLiked", label: "Rising Talent", accent: "#3B82F6", test: (p) => !isHighPerf(p) && isHighSent(p) },
+    { key: "atRisk", label: "Needs Support", accent: "#EF4444", test: (p) => !isHighPerf(p) && !isHighSent(p) },
+    { key: "toxic", label: "Quiet Achievers", accent: "#F97316", test: (p) => isHighPerf(p) && !isHighSent(p) },
   ];
 
   // The visual split lines track the same boundary values used for the
@@ -77,18 +77,29 @@ export default function QuadrantPlot({ points, height = 280 }) {
 
   return (
     <div>
-      <p className="text-xs text-slate-500 bg-slate-50 border border-slate-100 rounded-md px-3 py-2 mb-3">
-        These four groups are <span className="font-medium">relative to this team</span>, not an absolute pass/fail —
-        most of the team already scores and is regarded positively; this splits out relative differences within that
-        strong group, not performance failures.
-      </p>
+      <div className="flex items-start justify-between gap-2 mb-3">
+        <p className="text-xs text-slate-500 bg-slate-50 border border-slate-100 rounded-md px-3 py-2 flex-1">
+          These four groups are <span className="font-medium">relative to this team</span>, not an absolute pass/fail
+          — most of the team already scores and is regarded positively; this splits out relative differences within
+          that strong group, not performance failures.
+        </p>
+        {onExpand && (
+          <button
+            type="button"
+            onClick={onExpand}
+            className="text-xs text-slate-500 hover:text-slate-700 border border-slate-200 rounded-md px-2 py-1 flex-shrink-0 transition-standard"
+          >
+            ⤢ Expand
+          </button>
+        )}
+      </div>
       <div className="relative border border-slate-200 rounded-lg" style={{ height }}>
         <div className="absolute inset-0">
           <div
             className="absolute top-0 left-0 bg-blue-50/50 border-r border-b border-slate-200 flex items-center justify-center overflow-hidden"
             style={{ width: `${perfPct}%`, height: `${100 - sentPct}%` }}
           >
-            <span className="text-xs text-blue-400 font-medium opacity-60 text-center px-1">Positive Sentiment,<br />Developing Output</span>
+            <span className="text-xs text-blue-400 font-medium opacity-60 text-center px-1">Rising Talent</span>
           </div>
           <div
             className="absolute top-0 right-0 bg-green-50/50 border-b border-slate-200 flex items-center justify-center overflow-hidden"
@@ -100,13 +111,13 @@ export default function QuadrantPlot({ points, height = 280 }) {
             className="absolute bottom-0 left-0 bg-red-50/50 border-r border-slate-200 flex items-center justify-center overflow-hidden"
             style={{ width: `${perfPct}%`, height: `${sentPct}%` }}
           >
-            <span className="text-xs text-red-400 font-medium opacity-60 text-center px-1">Relatively<br />Lower Standing</span>
+            <span className="text-xs text-red-400 font-medium opacity-60 text-center px-1">Needs Support</span>
           </div>
           <div
             className="absolute bottom-0 right-0 bg-orange-50/50 flex items-center justify-center overflow-hidden"
             style={{ width: `${100 - perfPct}%`, height: `${sentPct}%` }}
           >
-            <span className="text-xs text-orange-400 font-medium opacity-60 text-center px-2">Strong Output,<br />Limited Recognition</span>
+            <span className="text-xs text-orange-400 font-medium opacity-60 text-center px-2">Quiet Achievers</span>
           </div>
         </div>
         {/* Split-line position — the rank-based cutoff moves every time this

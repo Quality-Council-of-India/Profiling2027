@@ -29,12 +29,18 @@ const CONTRADICTORY_TAG_PAIRS = [
   ["Adapts well to changing requirements", "Needs to adapt better to changing priorities"],
 ];
 
-// A perfectly flat score across all 7 parameters, sitting at the very
-// bottom of the 1-7 scale, reads as "clicked the same low button 7 times"
-// rather than considered per-parameter judgment. A flat score higher up
-// the scale (4, 5, 6, 7) is far too common in real data (over 40% of all
-// submissions) to mean anything on its own — this only fires at the floor.
-const FLOOR_FLAT_MAX_VALUE = 2;
+// A perfectly flat score across all 7 DIFFERENT parameters (Ownership &
+// Discipline, Team Spirit, Communication & Clarity, Domain Knowledge,
+// Timeliness, Work Quality, Problem Solving) reads as "clicked the same
+// button 7 times" rather than considered per-parameter judgment — but only
+// up to a point. A flat score at the CEILING (6 or 7) is extremely common
+// in real data (a real-data check found ~36% of all submissions are a flat
+// 6 or 7) and is a perfectly ordinary way to say "excellent across the
+// board," so it stays excluded — flagging it would mean flagging over a
+// third of all submissions for no real signal. A flat score from 1-5,
+// including the floor, is far rarer (~16% of real submissions) and more
+// often reads as low-effort, so the whole 1-5 band fires this signal.
+const FLAT_SCORE_MAX_VALUE = 5;
 
 // Near the scale's floor/ceiling (out of 49) but claiming the opposite
 // direction of travel is a strong, rare signal in real data (0.3% of
@@ -47,7 +53,7 @@ function detectSignals(row) {
   const scores = PARAM_FIELDS.map((p) => row[p.key]);
   const total = scores.reduce((a, b) => a + b, 0);
 
-  const floorFlat = new Set(scores).size === 1 && scores[0] <= FLOOR_FLAT_MAX_VALUE;
+  const flatScore = new Set(scores).size === 1 && scores[0] <= FLAT_SCORE_MAX_VALUE;
 
   const strengthTags = new Set(row.strengths_tags);
   const weaknessTags = new Set(row.weakness_tags);
@@ -61,13 +67,13 @@ function detectSignals(row) {
   const text = row.improvement_suggestion;
   const junkSuggestion = !text || isNonSubstantive(tokenizeSuggestion(text));
 
-  return { floorFlat, contradictoryPair, mismatch, junkSuggestion, total };
+  return { flatScore, contradictoryPair, mismatch, junkSuggestion, total };
 }
 
 // Which of the 3 strong signals a `?signal=` filter value corresponds to —
 // "any" (default) means "at least one", matching the base flagging rule.
 const SIGNAL_FILTER_KEYS = {
-  floorFlat: (s) => s.floorFlat,
+  flatScore: (s) => s.flatScore,
   contradictoryPair: (s) => !!s.contradictoryPair,
   mismatch: (s) => s.mismatch,
 };
@@ -76,13 +82,12 @@ const SIGNAL_FILTER_KEYS = {
  * Returns every evaluation of the given type (peer by default; optionally
  * narrowed to one week, and/or filtered by evaluator/evaluatee name, role,
  * field, or which specific signal fired) with at least one of the 3
- * "strong" signals — a floor-flat score, a contradictory strength/weakness
- * tag pair, or an extreme-score/trajectory mismatch. A non-substantive
- * improvement suggestion never triggers a flag by itself (too common —
- * ~46% of ALL submissions — to mean much alone), but is reported as
- * corroborating context once a strong signal has already fired.
- * Calibrated against this project's real Week 1-5 data: this threshold
- * flags ~6.7% of real peer-evaluation submissions.
+ * "strong" signals — a flat score of 5 or below across all 7 parameters, a
+ * contradictory strength/weakness tag pair, or an extreme-score/trajectory
+ * mismatch. A non-substantive improvement suggestion never triggers a flag
+ * by itself (too common — ~46% of ALL submissions — to mean much alone),
+ * but is reported as corroborating context once a strong signal has
+ * already fired.
  *
  * For a self-evaluation, evaluator and evaluatee are the same person
  * (see evaluations.controller.js) — the signals themselves are generic to
@@ -120,7 +125,7 @@ export async function getDataQualityFlags(projectId, weekId, evalType = "peer", 
   const flagged = [];
   for (const row of rows) {
     const signals = detectSignals(row);
-    const strongSignalCount = [signals.floorFlat, !!signals.contradictoryPair, signals.mismatch].filter(
+    const strongSignalCount = [signals.flatScore, !!signals.contradictoryPair, signals.mismatch].filter(
       Boolean
     ).length;
     if (strongSignalCount === 0) continue;
@@ -140,7 +145,7 @@ export async function getDataQualityFlags(projectId, weekId, evalType = "peer", 
       improvement_suggestion: row.improvement_suggestion,
       submitted_at: row.submitted_at,
       signals: {
-        floorFlat: signals.floorFlat,
+        flatScore: signals.flatScore,
         contradictoryPair: signals.contradictoryPair,
         mismatch: signals.mismatch,
         junkSuggestion: signals.junkSuggestion,
