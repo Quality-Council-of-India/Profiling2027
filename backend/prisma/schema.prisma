@@ -93,9 +93,22 @@ model Project {
   // default (e.g. a client demo) — same on/off-switch idea as the
   // Analytics cards above, but a separate settings group since neither of
   // these lives on the Analytics tab. Off only hides the view; nothing
-  // here deletes or excludes data from scoring.
-  dashboard_attention_signals_enabled Boolean @default(true)
-  team_view_tab_enabled               Boolean @default(true)
+  // here deletes or excludes data from scoring. Unlike the Analytics
+  // cards, the Master Admin is NOT exempted from either of these — both
+  // can be hidden from their own account too (e.g. with their account on
+  // screen for a client demo), so the point is to actually be hidden, not
+  // just hidden from everyone else.
+  dashboard_attention_signals_enabled Boolean  @default(true)
+  // Keeps the Quadrant Analysis chart itself visible (its relative-ranking
+  // methodology is intentional — see QuadrantPlot.jsx's rankSplit — not
+  // something to hide) but swaps real names for generic placeholders
+  // before a client demo, without changing anything else about it.
+  quadrant_names_enabled               Boolean  @default(true)
+  // Which of the 5 roles that can ever see Team View (admin, project_lead,
+  // casu_lead, group_anchor, casu_anchor) currently have it hidden — a
+  // role string in this list means that role's Team View is off. Empty
+  // (the default) means visible to all 5, same as before this existed.
+  team_view_hidden_roles              String[] @default([])
 
   users                  User[]
   weeks                  Week[]

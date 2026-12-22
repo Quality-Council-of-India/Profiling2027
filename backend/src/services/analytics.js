@@ -508,6 +508,13 @@ const NON_SUBSTANTIVE_WORDS = new Set([
   "overall", "fine", "great", "doing", "keep", "job", "perfect", "excellent", "satisfied",
   "happy", "awesome", "amazing", "wonderful", "superb", "ok", "okay", "fantastic",
   "specific", "particular", "far", "concern", "issue",
+  // Added after an audit found 5 of the 7 canned "nothing to add" phrases
+  // (NOTHING_TO_ADD_SUGGESTIONS in frontend/utils/constants.js) failing
+  // this very check, because a word inside the phrase itself — "add",
+  // "week", "time", "flag", "changes", "needed", "seems" — was never in
+  // this list. Every one of those 7 phrases is now checked directly below
+  // the list.
+  "add", "week", "time", "flag", "change", "needed", "seem",
 ]);
 
 // Derivational suffixes that leave the same underlying idea across

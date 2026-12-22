@@ -85,6 +85,7 @@ export default function AnalyticsPage() {
   // (Heatmap) or don't break down by field at all (Team Momentum).
   const [analyticsField, setAnalyticsField] = useState("");
   const [expandedTagList, setExpandedTagList] = useState(null); // "strengths" | "weaknesses" | null
+  const [expandedTrendChart, setExpandedTrendChart] = useState(null); // "strengths" | "weaknesses" | null
   useEffect(() => {
     if (weeks.length && selectedWeekIds.length === 0) {
       // Prefer the currently open week — falling back to the most recently
@@ -727,15 +728,43 @@ export default function AnalyticsPage() {
                         <ErrorBanner message="Failed to load tag trend" />
                       ) : (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          <div>
-                            <p className="text-[11px] font-medium text-green-700 uppercase tracking-wide mb-1">Top Strengths</p>
-                            <TagTrendChart tags={teamTagTrendQuery.data.strengthTags} data={teamTagTrendQuery.data.strengthTrend} />
-                          </div>
-                          <div>
-                            <p className="text-[11px] font-medium text-red-700 uppercase tracking-wide mb-1">Top Areas of Improvement</p>
-                            <TagTrendChart tags={teamTagTrendQuery.data.weaknessTags} data={teamTagTrendQuery.data.weaknessTrend} />
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedTrendChart("strengths")}
+                            className="text-left rounded-lg p-2 -m-2 hover:bg-slate-50 transition-standard"
+                          >
+                            <p className="text-[11px] font-medium text-green-700 uppercase tracking-wide mb-1">
+                              Top Strengths <span className="text-slate-400 normal-case font-normal">— click to expand</span>
+                            </p>
+                            <TagTrendChart tags={teamTagTrendQuery.data.strengthTags} data={teamTagTrendQuery.data.strengthTrend} compact />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedTrendChart("weaknesses")}
+                            className="text-left rounded-lg p-2 -m-2 hover:bg-slate-50 transition-standard"
+                          >
+                            <p className="text-[11px] font-medium text-red-700 uppercase tracking-wide mb-1">
+                              Top Areas of Improvement <span className="text-slate-400 normal-case font-normal">— click to expand</span>
+                            </p>
+                            <TagTrendChart tags={teamTagTrendQuery.data.weaknessTags} data={teamTagTrendQuery.data.weaknessTrend} compact />
+                          </button>
                         </div>
+                      )}
+                      {expandedTrendChart && (
+                        <Modal
+                          title={
+                            expandedTrendChart === "strengths"
+                              ? "Top Strengths — trend across your selected weeks"
+                              : "Top Areas of Improvement — trend across your selected weeks"
+                          }
+                          onClose={() => setExpandedTrendChart(null)}
+                          widthClass="max-w-2xl"
+                        >
+                          <TagTrendChart
+                            tags={expandedTrendChart === "strengths" ? teamTagTrendQuery.data.strengthTags : teamTagTrendQuery.data.weaknessTags}
+                            data={expandedTrendChart === "strengths" ? teamTagTrendQuery.data.strengthTrend : teamTagTrendQuery.data.weaknessTrend}
+                          />
+                        </Modal>
                       )}
                     </div>
                   )}
@@ -927,24 +956,40 @@ function ParameterAlignmentTrendChart({ rows }) {
   );
 }
 
-/** Multi-week frequency trend for a fixed top-N set of tags (either all-strength or all-weakness). */
-function TagTrendChart({ tags, data }) {
+/** compact: used for the small in-card preview, where legend space is
+ * tight — truncates each tag to a short label; the modal opened by
+ * clicking it (see "click to expand" above) renders the same chart
+ * without `compact`, taller and with a full-text color key below so every
+ * tag's complete wording is readable. */
+function TagTrendChart({ tags, data, compact = false }) {
   if (!data || data.length === 0 || !tags || tags.length === 0) {
     return <p className="text-xs text-slate-400 text-center py-6">No data for this selection yet.</p>;
   }
   return (
-    <ResponsiveContainer width="100%" height={220}>
-      <LineChart data={data}>
-        <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-        <XAxis dataKey="weekLabel" tick={{ fontSize: 11 }} />
-        <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
-        <Tooltip contentStyle={{ fontSize: 12 }} />
-        <Legend iconSize={8} wrapperStyle={{ fontSize: 10 }} formatter={(tag) => shortTagLabel(tag)} />
-        {tags.map((tag, i) => (
-          <Line key={tag} type="monotone" dataKey={tag} name={tag} stroke={TREND_COLORS[i % TREND_COLORS.length]} strokeWidth={2} dot={{ r: 2.5 }} connectNulls />
-        ))}
-      </LineChart>
-    </ResponsiveContainer>
+    <>
+      <ResponsiveContainer width="100%" height={compact ? 220 : 320}>
+        <LineChart data={data}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+          <XAxis dataKey="weekLabel" tick={{ fontSize: 11 }} />
+          <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
+          <Tooltip contentStyle={{ fontSize: 12 }} />
+          {compact && <Legend iconSize={8} wrapperStyle={{ fontSize: 10 }} formatter={(tag) => shortTagLabel(tag)} />}
+          {tags.map((tag, i) => (
+            <Line key={tag} type="monotone" dataKey={tag} name={tag} stroke={TREND_COLORS[i % TREND_COLORS.length]} strokeWidth={2} dot={{ r: 2.5 }} connectNulls />
+          ))}
+        </LineChart>
+      </ResponsiveContainer>
+      {!compact && (
+        <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-3">
+          {tags.map((tag, i) => (
+            <div key={tag} className="flex items-center gap-2 text-xs text-slate-700">
+              <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ background: TREND_COLORS[i % TREND_COLORS.length] }} />
+              <span className="leading-snug">{tag}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 

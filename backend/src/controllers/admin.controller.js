@@ -16,7 +16,12 @@ import { notify, getActiveNonAdminIds, getAdminIds } from "../services/notificat
 import { sendMail } from "../services/mailer.js";
 import { resolveRecipients, broadcastEmailBody } from "../services/broadcast.js";
 import { ANALYTICS_CARDS, ANALYTICS_CARD_KEYS, pickAnalyticsCardSettings } from "../utils/analyticsCards.js";
-import { VISIBILITY_TOGGLES, VISIBILITY_TOGGLE_KEYS, pickVisibilityToggleSettings } from "../utils/visibilityToggles.js";
+import {
+  VISIBILITY_TOGGLES,
+  VISIBILITY_TOGGLE_KEYS,
+  TEAM_VIEW_ELIGIBLE_ROLES,
+  pickVisibilityToggleSettings,
+} from "../utils/visibilityToggles.js";
 
 const EXPORTABLE_TABLES = ["self_evaluations", "peer_evaluations"];
 const setPasswordSchema = z.object({ password: z.string().min(8) });
@@ -369,7 +374,10 @@ export async function setAnalyticsCardSettings(req, res, next) {
 }
 
 const visibilityToggleSettingsSchema = z
-  .object(Object.fromEntries(VISIBILITY_TOGGLE_KEYS.map((k) => [k, z.boolean().optional()])))
+  .object({
+    ...Object.fromEntries(VISIBILITY_TOGGLE_KEYS.map((k) => [k, z.boolean().optional()])),
+    teamViewHiddenRoles: z.array(z.enum(TEAM_VIEW_ELIGIBLE_ROLES)).optional(),
+  })
   .refine((body) => Object.values(body).some((v) => v !== undefined), {
     message: "Provide at least one visibility key to update",
   });
@@ -388,11 +396,14 @@ export async function visibilityToggleSettings(req, res) {
 
 /**
  * Master-Admin-only: switches the Dashboard's Attention & Recognition
- * Signals card and/or the Team View tab on or off for the whole project —
- * meant for hiding views that name real individuals' performance data
- * before an audience (e.g. a client demo) who shouldn't see them, without
- * touching any underlying data. Body is a partial object of
- * { [toggleKey]: boolean } — only the keys present are changed.
+ * Signals card on/off, and/or sets which roles currently have Team View
+ * hidden — meant for hiding views that name real individuals' performance
+ * data before an audience (e.g. a client demo) who shouldn't see them,
+ * without touching any underlying data. Body is a partial object:
+ * { dashboardAttentionSignals?: boolean, teamViewHiddenRoles?: string[] }
+ * — only the keys present are changed, and teamViewHiddenRoles REPLACES
+ * the whole hidden-roles list (not a per-role patch), since the frontend
+ * always has the current list in hand before changing one role's entry.
  */
 export async function setVisibilityToggleSettings(req, res, next) {
   try {
@@ -401,11 +412,14 @@ export async function setVisibilityToggleSettings(req, res, next) {
     for (const { key, column } of VISIBILITY_TOGGLES) {
       if (body[key] !== undefined) data[column] = body[key];
     }
+    if (body.teamViewHiddenRoles !== undefined) {
+      data.team_view_hidden_roles = [...new Set(body.teamViewHiddenRoles)];
+    }
     const updated = await prisma.project.update({ where: { id: req.user.project_id }, data });
     res.json({ settings: pickVisibilityToggleSettings(updated) });
   } catch (err) {
     if (err.name === "ZodError") {
-      return res.status(400).json({ error: "Body must be a partial map of visibility keys to booleans" });
+      return res.status(400).json({ error: "Body must be a partial map of visibility keys to booleans/arrays" });
     }
     next(err);
   }
