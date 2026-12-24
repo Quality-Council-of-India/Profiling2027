@@ -18,7 +18,12 @@ import {
   getPeerScoreTrendComparison,
   getDashboardSignals,
   getRecognitionCelebration,
+  getIndividualTraits,
+  getCasuFeedbackForProfilingTeam,
+  getRecoveryAfterDip,
 } from "../services/analytics.js";
+import { getWeeklyCompletionTrend } from "../services/compliance.js";
+import { getIdenticalMutualFeedbackSummary } from "../services/dataQuality.js";
 
 /** Parses "?weeks=1,2,3" into a validated array of week IDs, or returns null (and responds) on failure. */
 function parseWeekIdsParam(req, res) {
@@ -396,4 +401,44 @@ export async function recognitionCelebration(req, res) {
     countTowardCap: !req.isImpersonating,
   });
   res.json({ celebration });
+}
+
+/** Individual Trait Profiles — most positive / most critical peer feedback, per person. */
+export async function individualTraits(req, res) {
+  const ctx = await requireAggregateAccess(req, res);
+  if (!ctx) return;
+  const data = await getIndividualTraits(req.user.project_id, ctx.weekIds, ctx.scope, parseFieldParam(req));
+  res.json({ weeks: ctx.weeks, ...data });
+}
+
+/** CASU Feedback for the Profiling Team — per-field most appreciated/most criticized by CASU Anchors/Leads. */
+export async function casuFeedback(req, res) {
+  const ctx = await requireAggregateAccess(req, res);
+  if (!ctx) return;
+  const data = await getCasuFeedbackForProfilingTeam(req.user.project_id, ctx.weekIds);
+  res.json({ weeks: ctx.weeks, ...data });
+}
+
+/** Recovery After a Dip — % of week-over-week score drops that recovered the very next scored week. */
+export async function recoveryAfterDip(req, res) {
+  const ctx = await requireAggregateAccess(req, res);
+  if (!ctx) return;
+  const data = await getRecoveryAfterDip(req.user.project_id, ctx.weekIds, ctx.scope);
+  res.json({ weeks: ctx.weeks, ...data });
+}
+
+/** Weekly Completion % Trend — Peer vs. Self submission completion rate by week. */
+export async function completionTrend(req, res) {
+  const ctx = await requireAggregateAccess(req, res);
+  if (!ctx) return;
+  const data = await getWeeklyCompletionTrend(req.user.project_id, ctx.weekIds);
+  res.json({ weeks: ctx.weeks, ...data });
+}
+
+/** Identical Mutual Feedback summary — same signal the Data Quality tab flags, counted for the Analytics tab. */
+export async function identicalMutualFeedback(req, res) {
+  const ctx = await requireAggregateAccess(req, res);
+  if (!ctx) return;
+  const data = await getIdenticalMutualFeedbackSummary(req.user.project_id, ctx.weekIds);
+  res.json({ weeks: ctx.weeks, ...data });
 }

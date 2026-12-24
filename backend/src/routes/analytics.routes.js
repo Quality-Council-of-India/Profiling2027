@@ -19,6 +19,11 @@ import {
   dashboardSignals,
   analyticsCardSettings,
   recognitionCelebration,
+  individualTraits,
+  casuFeedback,
+  recoveryAfterDip,
+  completionTrend,
+  identicalMutualFeedback,
 } from "../controllers/analytics.controller.js";
 
 const router = Router();
@@ -42,5 +47,10 @@ router.get("/peer-trend/:userId", authenticate, peerTrend);
 router.get("/dashboard-signals", authenticate, requireRole(ROLES.ADMIN), dashboardSignals);
 router.get("/card-settings", authenticate, analyticsCardSettings);
 router.get("/recognition-celebration", authenticate, recognitionCelebration);
+router.get("/individual-traits", authenticate, individualTraits);
+router.get("/casu-feedback", authenticate, casuFeedback);
+router.get("/recovery-after-dip", authenticate, recoveryAfterDip);
+router.get("/completion-trend", authenticate, completionTrend);
+router.get("/identical-mutual-feedback", authenticate, identicalMutualFeedback);
 
 export default router;

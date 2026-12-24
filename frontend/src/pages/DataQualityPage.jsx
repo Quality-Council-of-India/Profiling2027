@@ -9,6 +9,7 @@ const SIGNAL_LABELS = {
   flatScore: "Flat score (1-5) across all parameters",
   contradictoryPair: "Contradictory tags",
   mismatch: "Extreme score + opposite trajectory",
+  identicalMutualFeedback: "Identical mutual feedback",
   junkSuggestion: "Non-substantive suggestion",
 };
 
@@ -19,6 +20,7 @@ const SIGNAL_OPTIONS = [
   { value: "flatScore", label: "Flat score (1-5) across all parameters" },
   { value: "contradictoryPair", label: "Contradictory tags" },
   { value: "mismatch", label: "Extreme score + opposite trajectory" },
+  { value: "identicalMutualFeedback", label: "Identical mutual feedback" },
 ];
 
 const DEFAULT_FILTERS = { weekId: "", evalType: "peer", name: "", role: "", field: "", signal: "" };

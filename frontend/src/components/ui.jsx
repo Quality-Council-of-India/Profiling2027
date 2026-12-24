@@ -9,12 +9,13 @@ export function Badge({ text, color }) {
   );
 }
 
-export function Card({ children, className = "", interactive = false }) {
+export function Card({ children, className = "", interactive = false, ...rest }) {
   return (
     <div
       className={`bg-white rounded-xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_2px_8px_rgba(15,23,42,0.04)] transition-standard ${
         interactive ? "hover:shadow-[0_4px_16px_rgba(15,23,42,0.09)] hover:border-slate-300 hover:-translate-y-0.5 cursor-pointer" : ""
       } ${className}`}
+      {...rest}
     >
       {children}
     </div>

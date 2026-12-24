@@ -305,3 +305,37 @@ export async function sendEndOfDayDigest(projectId, weekId, weekLabel) {
   }
   return { digestsSent: sent };
 }
+
+/**
+ * Weekly completion % trend — Peer and Self submission completion rates
+ * per closed week, for the Analytics tab's trend chart. Reuses
+ * buildComplianceMatrix per week (same numbers the Compliance Tracker
+ * itself shows for that week), just split into a Peer % and a Self %
+ * instead of one blended completionPct, and strung across weeks.
+ */
+export async function getWeeklyCompletionTrend(projectId, weekIds) {
+  const weeks = await prisma.week.findMany({
+    where: { id: { in: weekIds }, project_id: projectId },
+    orderBy: { week_number: "asc" },
+  });
+
+  const points = [];
+  for (const w of weeks) {
+    const { rows, mappingDataAvailable } = await buildComplianceMatrix(projectId, w.id, w.status);
+    if (!mappingDataAvailable || rows.length === 0) {
+      points.push({ weekId: w.id, label: w.label, weekNumber: w.week_number, peerPct: null, selfPct: null });
+      continue;
+    }
+    const peersExpectedTotal = rows.reduce((a, r) => a + r.peersExpected, 0);
+    const peersDoneTotal = rows.reduce((a, r) => a + r.peersDone, 0);
+    const selfDoneCount = rows.filter((r) => r.selfDone).length;
+    points.push({
+      weekId: w.id,
+      label: w.label,
+      weekNumber: w.week_number,
+      peerPct: peersExpectedTotal > 0 ? Math.round((peersDoneTotal / peersExpectedTotal) * 100) : null,
+      selfPct: rows.length > 0 ? Math.round((selfDoneCount / rows.length) * 100) : null,
+    });
+  }
+  return { points };
+}

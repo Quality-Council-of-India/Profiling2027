@@ -49,7 +49,19 @@ const FLAT_SCORE_MAX_VALUE = 5;
 const MISMATCH_LOW_TOTAL = 10;
 const MISMATCH_HIGH_TOTAL = 46;
 
-function detectSignals(row) {
+// Same tag SET (order doesn't matter) — "None" counts as a real value to
+// match on, same as any other tag: two people both picking "None" in the
+// same week is still part of the pattern this signal is looking for, not
+// a reason to ignore it.
+function sameTagSet(a, b) {
+  const sa = new Set(a || []);
+  const sb = new Set(b || []);
+  if (sa.size !== sb.size) return false;
+  for (const t of sa) if (!sb.has(t)) return false;
+  return true;
+}
+
+function detectSignals(row, mirror) {
   const scores = PARAM_FIELDS.map((p) => row[p.key]);
   const total = scores.reduce((a, b) => a + b, 0);
 
@@ -64,30 +76,47 @@ function detectSignals(row) {
     (total <= MISMATCH_LOW_TOTAL && row.trajectory === "improved") ||
     (total >= MISMATCH_HIGH_TOTAL && row.trajectory === "declined");
 
+  // "mirror" is the SAME week's evaluation running the other direction
+  // (evaluatee evaluating evaluator back) — only ever passed for peer
+  // rows (see getDataQualityFlags), since a self-evaluation has no
+  // "other direction" to compare against. All 7 scores AND both tag sets
+  // matching exactly reads as one evaluation copied from the other (or
+  // both copied from somewhere else), not two people who just happen to
+  // broadly agree — real independent agreement on a handful of 1-7
+  // scores and a couple of tags is unremarkable, but all 9 fields at
+  // once is not.
+  const identicalMutualFeedback =
+    !!mirror &&
+    PARAM_FIELDS.every((p) => Number(row[p.key]) === Number(mirror[p.key])) &&
+    sameTagSet(row.strengths_tags, mirror.strengths_tags) &&
+    sameTagSet(row.weakness_tags, mirror.weakness_tags);
+
   const text = row.improvement_suggestion;
   const junkSuggestion = !text || isNonSubstantive(tokenizeSuggestion(text));
 
-  return { flatScore, contradictoryPair, mismatch, junkSuggestion, total };
+  return { flatScore, contradictoryPair, mismatch, identicalMutualFeedback, junkSuggestion, total };
 }
 
-// Which of the 3 strong signals a `?signal=` filter value corresponds to —
+// Which of the 4 strong signals a `?signal=` filter value corresponds to —
 // "any" (default) means "at least one", matching the base flagging rule.
 const SIGNAL_FILTER_KEYS = {
   flatScore: (s) => s.flatScore,
   contradictoryPair: (s) => !!s.contradictoryPair,
   mismatch: (s) => s.mismatch,
+  identicalMutualFeedback: (s) => s.identicalMutualFeedback,
 };
 
 /**
  * Returns every evaluation of the given type (peer by default; optionally
  * narrowed to one week, and/or filtered by evaluator/evaluatee name, role,
- * field, or which specific signal fired) with at least one of the 3
+ * field, or which specific signal fired) with at least one of the 4
  * "strong" signals — a flat score of 5 or below across all 7 parameters, a
- * contradictory strength/weakness tag pair, or an extreme-score/trajectory
- * mismatch. A non-substantive improvement suggestion never triggers a flag
- * by itself (too common — ~46% of ALL submissions — to mean much alone),
- * but is reported as corroborating context once a strong signal has
- * already fired.
+ * contradictory strength/weakness tag pair, an extreme-score/trajectory
+ * mismatch, or (peer only) an evaluation that exactly mirrors the other
+ * direction of the same pair that same week. A non-substantive improvement
+ * suggestion never triggers a flag by itself (too common — ~46% of ALL
+ * submissions — to mean much alone), but is reported as corroborating
+ * context once a strong signal has already fired.
  *
  * For a self-evaluation, evaluator and evaluatee are the same person
  * (see evaluations.controller.js) — the signals themselves are generic to
@@ -120,14 +149,41 @@ export async function getDataQualityFlags(projectId, weekId, evalType = "peer", 
     orderBy: { submitted_at: "desc" },
   });
 
+  // The identicalMutualFeedback check needs the OTHER HALF of every pair
+  // too, regardless of whatever name/role/field filter narrowed `rows`
+  // above — a filter could otherwise hide the one row that would have
+  // confirmed the match. Fetched unfiltered (peer only — a self row has
+  // no "other direction" to compare against) over the same week scope.
+  const mirrorIndex = new Map();
+  if (evalType === "peer") {
+    const mirrorRows = await prisma.evaluation.findMany({
+      where: { eval_type: "peer", week: { project_id: projectId, ...(weekId ? { id: weekId } : {}) } },
+      select: {
+        week_id: true,
+        evaluator_id: true,
+        evaluatee_id: true,
+        strengths_tags: true,
+        weakness_tags: true,
+        ...Object.fromEntries(PARAM_FIELDS.map((p) => [p.key, true])),
+      },
+    });
+    for (const r of mirrorRows) {
+      mirrorIndex.set(`${r.week_id}_${r.evaluator_id}_${r.evaluatee_id}`, r);
+    }
+  }
+
   const signalFilter = signal && signal !== "any" ? SIGNAL_FILTER_KEYS[signal] : null;
 
   const flagged = [];
   for (const row of rows) {
-    const signals = detectSignals(row);
-    const strongSignalCount = [signals.flatScore, !!signals.contradictoryPair, signals.mismatch].filter(
-      Boolean
-    ).length;
+    const mirror = evalType === "peer" ? mirrorIndex.get(`${row.week_id}_${row.evaluatee_id}_${row.evaluator_id}`) : null;
+    const signals = detectSignals(row, mirror);
+    const strongSignalCount = [
+      signals.flatScore,
+      !!signals.contradictoryPair,
+      signals.mismatch,
+      signals.identicalMutualFeedback,
+    ].filter(Boolean).length;
     if (strongSignalCount === 0) continue;
     if (signalFilter && !signalFilter(signals)) continue;
 
@@ -148,6 +204,7 @@ export async function getDataQualityFlags(projectId, weekId, evalType = "peer", 
         flatScore: signals.flatScore,
         contradictoryPair: signals.contradictoryPair,
         mismatch: signals.mismatch,
+        identicalMutualFeedback: signals.identicalMutualFeedback,
         junkSuggestion: signals.junkSuggestion,
       },
       strongSignalCount,
@@ -159,4 +216,66 @@ export async function getDataQualityFlags(projectId, weekId, evalType = "peer", 
   );
 
   return { flagged, totalSubmissionsChecked: rows.length };
+}
+
+/**
+ * Identical Mutual Feedback summary, across one-or-more weeks — a compact
+ * count for the Analytics tab (not the full review-queue row list the
+ * Data Quality tab shows), reusing the exact same detectSignals check so
+ * the number here always agrees with what Data Quality flags. Pairs are
+ * counted once per week regardless of which direction's row is looked at
+ * first, and a pair repeating across several weeks is reported as such
+ * rather than silently inflating the instance count.
+ */
+export async function getIdenticalMutualFeedbackSummary(projectId, weekIds) {
+  const rows = await prisma.evaluation.findMany({
+    where: { eval_type: "peer", week_id: { in: weekIds }, week: { project_id: projectId } },
+    select: {
+      week_id: true,
+      evaluator_id: true,
+      evaluatee_id: true,
+      strengths_tags: true,
+      weakness_tags: true,
+      ...Object.fromEntries(PARAM_FIELDS.map((p) => [p.key, true])),
+    },
+  });
+
+  const rowIndex = new Map();
+  for (const r of rows) rowIndex.set(`${r.week_id}_${r.evaluator_id}_${r.evaluatee_id}`, r);
+
+  const seenPairWeeks = new Set();
+  const byPair = new Map();
+  for (const row of rows) {
+    const mirror = rowIndex.get(`${row.week_id}_${row.evaluatee_id}_${row.evaluator_id}`);
+    if (!mirror) continue;
+    const pairWeekKey = `${row.week_id}_${Math.min(row.evaluator_id, row.evaluatee_id)}_${Math.max(row.evaluator_id, row.evaluatee_id)}`;
+    if (seenPairWeeks.has(pairWeekKey)) continue;
+    const isIdentical =
+      PARAM_FIELDS.every((p) => Number(row[p.key]) === Number(mirror[p.key])) &&
+      sameTagSet(row.strengths_tags, mirror.strengths_tags) &&
+      sameTagSet(row.weakness_tags, mirror.weakness_tags);
+    if (!isIdentical) continue;
+    seenPairWeeks.add(pairWeekKey);
+    const pairKey = `${Math.min(row.evaluator_id, row.evaluatee_id)}_${Math.max(row.evaluator_id, row.evaluatee_id)}`;
+    byPair.set(pairKey, (byPair.get(pairKey) || 0) + 1);
+  }
+
+  const userIds = [...new Set([...byPair.keys()].flatMap((k) => k.split("_").map(Number)))];
+  const users = userIds.length ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [];
+  const nameById = Object.fromEntries(users.map((u) => [u.id, u.name]));
+
+  const pairs = [...byPair.entries()]
+    .map(([key, weeksMatched]) => {
+      const [a, b] = key.split("_").map(Number);
+      return { userA: nameById[a] || null, userB: nameById[b] || null, weeksMatched };
+    })
+    .sort((x, y) => y.weeksMatched - x.weeksMatched);
+
+  const instanceCount = [...byPair.values()].reduce((a, b) => a + b, 0);
+  return {
+    instanceCount,
+    pairCount: byPair.size,
+    maxRepeat: pairs.length ? pairs[0].weeksMatched : 0,
+    pairs,
+  };
 }

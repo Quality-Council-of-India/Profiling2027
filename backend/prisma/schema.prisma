@@ -87,6 +87,11 @@ model Project {
   analytics_card_team_tags_enabled            Boolean @default(true)
   analytics_card_team_focus_enabled           Boolean @default(true)
   analytics_card_team_momentum_enabled        Boolean @default(true)
+  analytics_card_recovery_after_dip_enabled           Boolean @default(true)
+  analytics_card_identical_mutual_feedback_enabled    Boolean @default(true)
+  analytics_card_individual_traits_enabled            Boolean @default(true)
+  analytics_card_casu_feedback_enabled                Boolean @default(true)
+  analytics_card_completion_trend_enabled             Boolean @default(true)
 
   // Master-Admin-only visibility switches for two views that show real,
   // named individual performance data not meant for every audience by
