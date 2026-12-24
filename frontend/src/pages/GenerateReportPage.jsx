@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { reportsApi } from "../api/endpoints.js";
-import { Card, Spinner, ErrorBanner, EmptyState } from "../components/ui.jsx";
+import { Card, Spinner, ErrorBanner, EmptyState, Modal } from "../components/ui.jsx";
 
 function formatDate(iso) {
   return new Date(iso).toLocaleString(undefined, {
@@ -13,6 +13,8 @@ function formatDate(iso) {
 export default function GenerateReportPage() {
   const queryClient = useQueryClient();
   const [generateError, setGenerateError] = useState(null);
+  const [justGeneratedId, setJustGeneratedId] = useState(null);
+  const [previewReport, setPreviewReport] = useState(null);
 
   const reportsQuery = useQuery({
     queryKey: ["generatedReports"],
@@ -20,9 +22,10 @@ export default function GenerateReportPage() {
   });
 
   const generateMutation = useMutation({
-    mutationFn: () => reportsApi.generate(undefined, "Profiling_2027_Generated_Report.pptx"),
-    onSuccess: () => {
+    mutationFn: () => reportsApi.generate(),
+    onSuccess: (report) => {
       setGenerateError(null);
+      setJustGeneratedId(report.id);
       queryClient.invalidateQueries({ queryKey: ["generatedReports"] });
     },
     onError: (err) => {
@@ -49,9 +52,8 @@ export default function GenerateReportPage() {
               sections) are reused as-is; the data-driven slides in Part 3 are rebuilt from live data.
             </p>
             <p className="text-xs text-amber-700 mt-2 max-w-xl">
-              All 15 of Part 3's data slides are now auto-generated from live data. PDF export/preview and a
-              diff summary between versions are still on the roadmap — for now, download the generated .pptx
-              and convert it yourself if you need a PDF.
+              All 15 of Part 3's data slides are auto-generated from live data. A diff summary between versions
+              is still on the roadmap.
             </p>
           </div>
           <button
@@ -67,6 +69,11 @@ export default function GenerateReportPage() {
           <div className="mt-3">
             <ErrorBanner message={generateError} />
           </div>
+        )}
+        {justGeneratedId && !generateMutation.isPending && (
+          <p className="text-xs text-green-700 mt-3">
+            Generated — preview or download it below.
+          </p>
         )}
       </Card>
 
@@ -92,50 +99,115 @@ export default function GenerateReportPage() {
               </thead>
               <tbody>
                 {reportsQuery.data.reports.map((r) => (
-                  <ReportRow key={r.id} report={r} />
+                  <ReportRow
+                    key={r.id}
+                    report={r}
+                    highlighted={r.id === justGeneratedId}
+                    onPreview={() => setPreviewReport(r)}
+                  />
                 ))}
               </tbody>
             </table>
           </div>
         )}
       </Card>
+
+      {previewReport && (
+        <PreviewModal report={previewReport} onClose={() => setPreviewReport(null)} />
+      )}
     </div>
   );
 }
 
-function ReportRow({ report }) {
-  const [downloading, setDownloading] = useState(false);
+function ReportRow({ report, highlighted, onPreview }) {
+  const [downloadingFormat, setDownloadingFormat] = useState(null);
   const [error, setError] = useState(null);
 
-  const handleDownload = async () => {
-    setDownloading(true);
+  const handleDownload = async (format) => {
+    setDownloadingFormat(format);
     setError(null);
     try {
-      await reportsApi.download(report.id, `${report.title.replace(/[^\w\- ]/g, "")}.pptx`);
+      const safeTitle = report.title.replace(/[^\w\- ]/g, "");
+      await reportsApi.download(report.id, format, `${safeTitle}.${format}`);
     } catch {
       setError("Download failed");
     } finally {
-      setDownloading(false);
+      setDownloadingFormat(null);
     }
   };
 
   return (
-    <tr className="border-b border-slate-100 last:border-0">
+    <tr className={`border-b border-slate-100 last:border-0 ${highlighted ? "bg-amber-50/60" : ""}`}>
       <td className="py-2.5 pr-4 text-slate-800">{report.title}</td>
       <td className="py-2.5 pr-4 text-slate-500">{report.week_ids.length} weeks</td>
       <td className="py-2.5 pr-4 text-slate-500">{report.created_by?.name || "—"}</td>
       <td className="py-2.5 pr-4 text-slate-500">{formatDate(report.created_at)}</td>
-      <td className="py-2.5 text-right">
+      <td className="py-2.5 text-right whitespace-nowrap">
         <button
           type="button"
-          onClick={handleDownload}
-          disabled={downloading}
+          onClick={onPreview}
+          className="text-xs font-medium text-nav hover:underline mr-3"
+        >
+          Preview
+        </button>
+        <button
+          type="button"
+          onClick={() => handleDownload("pptx")}
+          disabled={downloadingFormat !== null}
+          className="text-xs font-medium text-nav hover:underline disabled:opacity-60 mr-3"
+        >
+          {downloadingFormat === "pptx" ? "Downloading…" : "Download .pptx"}
+        </button>
+        <button
+          type="button"
+          onClick={() => handleDownload("pdf")}
+          disabled={downloadingFormat !== null}
           className="text-xs font-medium text-nav hover:underline disabled:opacity-60"
         >
-          {downloading ? "Downloading…" : "Download"}
+          {downloadingFormat === "pdf" ? "Downloading…" : "Download PDF"}
         </button>
         {error && <span className="text-xs text-red-600 ml-2">{error}</span>}
       </td>
     </tr>
+  );
+}
+
+function PreviewModal({ report, onClose }) {
+  const [url, setUrl] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let objectUrl = null;
+    let cancelled = false;
+    reportsApi
+      .fetchFile(report.id, "pdf")
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setError("Failed to load preview");
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [report.id]);
+
+  return (
+    <Modal title={report.title} onClose={onClose} widthClass="max-w-5xl">
+      <div className="h-[75vh]">
+        {error ? (
+          <ErrorBanner message={error} />
+        ) : !url ? (
+          <div className="flex items-center justify-center h-full">
+            <Spinner label="Rendering preview…" />
+          </div>
+        ) : (
+          <iframe title={`${report.title} preview`} src={url} className="w-full h-full rounded-lg border border-slate-200" />
+        )}
+      </div>
+    </Modal>
   );
 }

@@ -10,12 +10,14 @@ const generateSchema = z.object({
   weekIds: z.array(z.number().int()).optional(),
 });
 
-function sendPptx(res, filename, buffer) {
-  res.setHeader(
-    "Content-Type",
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-  );
-  res.setHeader("Content-Disposition", `attachment; filename="${filename}.pptx"`);
+const CONTENT_TYPES = {
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  pdf: "application/pdf",
+};
+
+function sendFile(res, filename, buffer, format) {
+  res.setHeader("Content-Type", CONTENT_TYPES[format]);
+  res.setHeader("Content-Disposition", `attachment; filename="${filename}.${format}"`);
   res.end(buffer);
 }
 
@@ -30,8 +32,8 @@ export async function generate(req, res, next) {
     if (weekIds.length === 0) {
       return res.status(400).json({ error: "No closed weeks yet to build a report from" });
     }
-    const { report, pptxBuffer } = await generateReport(req.user.project_id, req.user, weekIds);
-    sendPptx(res, report.title.replace(/[^\w\- ]/g, ""), pptxBuffer);
+    const report = await generateReport(req.user.project_id, req.user, weekIds);
+    res.status(201).json({ report });
   } catch (err) {
     if (err.name === "ZodError") return res.status(400).json({ error: "Invalid week selection" });
     if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
@@ -51,9 +53,10 @@ export async function list(req, res, next) {
 export async function download(req, res, next) {
   try {
     const reportId = Number(req.params.id);
-    const result = await downloadReport(req.user.project_id, reportId);
+    const format = req.query.format === "pdf" ? "pdf" : "pptx";
+    const result = await downloadReport(req.user.project_id, reportId, format);
     if (!result) return res.status(404).json({ error: "Report not found" });
-    sendPptx(res, result.report.title.replace(/[^\w\- ]/g, ""), result.pptxBuffer);
+    sendFile(res, result.report.title.replace(/[^\w\- ]/g, ""), result.buffer, result.format);
   } catch (err) {
     next(err);
   }
