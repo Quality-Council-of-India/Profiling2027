@@ -15,6 +15,7 @@ export default function GenerateReportPage() {
   const [generateError, setGenerateError] = useState(null);
   const [justGeneratedId, setJustGeneratedId] = useState(null);
   const [previewReport, setPreviewReport] = useState(null);
+  const [diffReport, setDiffReport] = useState(null);
 
   const reportsQuery = useQuery({
     queryKey: ["generatedReports"],
@@ -52,8 +53,7 @@ export default function GenerateReportPage() {
               sections) are reused as-is; the data-driven slides in Part 3 are rebuilt from live data.
             </p>
             <p className="text-xs text-amber-700 mt-2 max-w-xl">
-              All 15 of Part 3's data slides are auto-generated from live data. A diff summary between versions
-              is still on the roadmap.
+              All 15 of Part 3's data slides are auto-generated from live data.
             </p>
           </div>
           <button
@@ -98,12 +98,14 @@ export default function GenerateReportPage() {
                 </tr>
               </thead>
               <tbody>
-                {reportsQuery.data.reports.map((r) => (
+                {reportsQuery.data.reports.map((r, i) => (
                   <ReportRow
                     key={r.id}
                     report={r}
                     highlighted={r.id === justGeneratedId}
+                    hasEarlierVersion={i < reportsQuery.data.reports.length - 1}
                     onPreview={() => setPreviewReport(r)}
+                    onDiff={() => setDiffReport(r)}
                   />
                 ))}
               </tbody>
@@ -115,11 +117,14 @@ export default function GenerateReportPage() {
       {previewReport && (
         <PreviewModal report={previewReport} onClose={() => setPreviewReport(null)} />
       )}
+      {diffReport && (
+        <DiffModal report={diffReport} onClose={() => setDiffReport(null)} />
+      )}
     </div>
   );
 }
 
-function ReportRow({ report, highlighted, onPreview }) {
+function ReportRow({ report, highlighted, hasEarlierVersion, onPreview, onDiff }) {
   const [downloadingFormat, setDownloadingFormat] = useState(null);
   const [error, setError] = useState(null);
 
@@ -162,9 +167,18 @@ function ReportRow({ report, highlighted, onPreview }) {
           type="button"
           onClick={() => handleDownload("pdf")}
           disabled={downloadingFormat !== null}
-          className="text-xs font-medium text-nav hover:underline disabled:opacity-60"
+          className="text-xs font-medium text-nav hover:underline disabled:opacity-60 mr-3"
         >
           {downloadingFormat === "pdf" ? "Downloading…" : "Download PDF"}
+        </button>
+        <button
+          type="button"
+          onClick={onDiff}
+          disabled={!hasEarlierVersion}
+          title={hasEarlierVersion ? undefined : "No earlier version to compare against"}
+          className="text-xs font-medium text-nav hover:underline disabled:opacity-40 disabled:no-underline disabled:cursor-not-allowed"
+        >
+          Diff
         </button>
         {error && <span className="text-xs text-red-600 ml-2">{error}</span>}
       </td>
@@ -206,6 +220,76 @@ function PreviewModal({ report, onClose }) {
           </div>
         ) : (
           <iframe title={`${report.title} preview`} src={url} className="w-full h-full rounded-lg border border-slate-200" />
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function DiffModal({ report, onClose }) {
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setResult(null);
+    setError(null);
+    reportsApi
+      .diff(report.id)
+      .then((data) => {
+        if (!cancelled) setResult(data);
+      })
+      .catch(() => {
+        if (!cancelled) setError("Failed to load the comparison");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [report.id]);
+
+  return (
+    <Modal title={`What changed — ${report.title}`} onClose={onClose} widthClass="max-w-2xl">
+      <div className="min-h-[200px] max-h-[70vh] overflow-y-auto">
+        {error ? (
+          <ErrorBanner message={error} />
+        ) : !result ? (
+          <div className="flex items-center justify-center h-40">
+            <Spinner label="Comparing versions…" />
+          </div>
+        ) : !result.against ? (
+          <EmptyState
+            icon="🆕"
+            title="This is the first version"
+            message="There's no earlier version of this report to compare against."
+          />
+        ) : result.changes.length === 0 ? (
+          <EmptyState
+            icon="✅"
+            title="No changes"
+            message={`Nothing on the data slides changed between "${result.against.title}" and this version.`}
+          />
+        ) : (
+          <div className="space-y-4">
+            <p className="text-xs text-slate-500">
+              Comparing against <span className="font-medium text-slate-700">{result.against.title}</span>{" "}
+              ({formatDate(result.against.created_at)})
+            </p>
+            {result.changes.map((group) => (
+              <div key={group.slideKey}>
+                <h3 className="text-xs font-semibold text-slate-800 uppercase tracking-wide mb-1.5">
+                  {group.slideLabel}
+                </h3>
+                <ul className="space-y-1">
+                  {group.changes.map((line, i) => (
+                    <li key={i} className="text-sm text-slate-700 flex gap-2">
+                      <span className="text-slate-400">•</span>
+                      <span>{line}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
         )}
       </div>
     </Modal>

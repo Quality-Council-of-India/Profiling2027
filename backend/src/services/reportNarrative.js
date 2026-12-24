@@ -93,6 +93,12 @@ async function buildHallOfRecognitionSlide(projectId) {
 
   return {
     type: "hall_of_recognition",
+    _facts: {
+      topProfiler: tally.topProfiler.winners,
+      topGroupAnchor: tally.topGroupAnchor.winners,
+      topCasuAnchor: tally.topCasuAnchor.winners,
+      overallStar: tally.overallStar.winners,
+    },
     title: "Recognition Reveals Consistent Excellence",
     subtitle: `Hall of Recognition · cumulative over ${tally.totalWeeks} weeks`,
     cards: [
@@ -130,6 +136,7 @@ async function buildRecoveryAfterDipSlide(projectId, weekIds) {
 
   return {
     type: "recovery_after_dip",
+    _facts: { recoveryPct: data.recoveryPct, dipCount: data.dipCount },
     title: `${data.recoveryPct}% of the Team Recovered After a Dip`,
     subtitle: `Score trajectory after a dip · ${data.weeksCounted} weeks`,
     basis: `Based on ${data.dipCount} score dips across the team over this selection — a dip counted as recovered when the very next scored week came in higher.`,
@@ -176,6 +183,7 @@ async function buildFieldHeatmapSlide(projectId, weekIds) {
 
   return {
     type: "field_heatmap",
+    _facts: { topField: topField.field, topParam: labels[maxCellColIdx], topValue: maxVal, bottomField: bottomField.field },
     title: "The Same Story, Parameter by Parameter",
     subtitle: `Field-wise performance heatmap · average score per parameter · ${weekIds.length} weeks`,
     row_labels: sorted.map((r) => r.field),
@@ -242,6 +250,11 @@ async function buildSelfVsPeerSapaSlide(projectId, weekIds) {
 
   return {
     type: "self_vs_peer_sapa",
+    _facts: {
+      profilerAligned: profilerRow?.aligned ?? null,
+      profilerOver: profilerRow?.over ?? null,
+      profilerUnder: profilerRow?.under ?? null,
+    },
     title: "Self-Assessment Is Honest — and Varies Predictably by Role",
     subtitle: `Self vs peer ratings · cumulative, ${weekIds.length} weeks`,
     param_labels: paramAvgs.map((p) => p.label),
@@ -265,6 +278,7 @@ async function buildTeamPerformanceTrendSlide(projectId, weekIds) {
 
   return {
     type: "team_performance_trend",
+    _facts: { periodAverages: groupAvgs, direction },
     title: `Team Performance Has ${direction === "risen" ? "Risen" : "Moved"} Across the Selection`,
     subtitle: `Total peer score · weekly average · ${weekIds.length} weeks`,
     categories: points.map((p) => p.label),
@@ -284,6 +298,10 @@ async function buildSelfVsPeerTrendSlide(projectId, weekIds) {
 
   return {
     type: "self_vs_peer_trend",
+    _facts: {
+      lastLeader: lastGapSelfLed ? "self" : "peer",
+      lastGap: Math.abs(last.avgSelf - last.avgPeer),
+    },
     title: lastGapSelfLed === firstGapSelfLed
       ? "Self vs. Peer Ratings Across the Selection"
       : `Self-Ratings Have Grown More ${lastGapSelfLed ? "Confident" : "Modest"} as the Cycle Progressed`,
@@ -319,6 +337,7 @@ async function buildFieldTraitsProseSlide(projectId, weekIds) {
 
   return {
     type: "field_traits_prose",
+    _facts: { fields: cards.map((c) => c.field) },
     title: "What Each Field Is Genuinely Known For",
     subtitle: `Field trait profiles · tags + parameter comparison · ${weekIds.length} weeks`,
     cards,
@@ -342,6 +361,10 @@ async function buildMostPositiveCriticalSlide(projectId, weekIds) {
 
   return {
     type: "most_positive_critical",
+    _facts: {
+      topPositive: mostPositive[0]?.name ?? null,
+      topCritical: mostCritical[0]?.name ?? null,
+    },
     title: "Who Received the Most Positive, and Most Critical, Feedback",
     subtitle: `Most positive / most negative peer sentiment · tags + suggestions · ${weekIds.length} weeks`,
     table_headers: ["Name", "Role", "% positive", "Basis", "Representative quote"],
@@ -364,6 +387,7 @@ async function buildCompletionTrendSlide(projectId, weekIds) {
 
   return {
     type: "completion_trend",
+    _facts: { latestPeerPct: last.peerPct, latestSelfPct: last.selfPct, latestWeekLabel: last.label },
     title: "Participation Over the Selected Weeks",
     subtitle: `Compliance Tracker · weekly completion · ${weekIds.length} weeks`,
     categories: points.map((p) => p.label),
@@ -406,6 +430,7 @@ async function buildTeamWidePerformanceTableSlide(projectId, weekIds) {
 
   return {
     type: "team_wide_performance_table",
+    _facts: { topField: top.field, bottomField: bottom.field },
     title: "Team-Wide Performance",
     subtitle: `Field-wise performance · peer scores · ${weekIds.length}-week average`,
     headers,
@@ -439,6 +464,7 @@ async function buildBestPerFieldSlide(projectId, weekIds) {
 
   return {
     type: "best_per_field",
+    _facts: { bestOverallName: bestOverall?.name ?? null, bestOverallField: bestField.field },
     title: "Every Field's Own Top Performer",
     subtitle: `Field-wise standouts · ${weekIds.length}-week average`,
     headers: ["Field", "Top Performer", "Role", "Team's Overall Standing"],
@@ -495,6 +521,13 @@ async function buildDataQualitySignalsSlide(projectId, weekIds) {
 
   return {
     type: "data_quality_signals",
+    _facts: {
+      flatPct: pct(flatCount),
+      contraPct: pct(contraCount),
+      mismatchPct: pct(mismatchCount),
+      identicalCount: identical.instanceCount,
+      topFlaggedName: mostFlagged[0]?.name ?? null,
+    },
     title: "What the Portal Catches Automatically, and Who Trips It Most",
     subtitle: `Data quality signals · ${weekIds.length} weeks`,
     stats: [
@@ -524,6 +557,7 @@ async function buildTraitScatterSlide(projectId, weekIds) {
 
   return {
     type: "trait_scatter",
+    _facts: { mostCriticalName: mostCritical.name, mostPositiveName: mostPositive.name },
     title: "Most Profiles Are Evenly Shifted — a Few Are Genuinely Different",
     subtitle: `Where everyone stands · calibre vs. peer sentiment · ${weekIds.length} weeks`,
     points,
@@ -551,6 +585,10 @@ async function buildCasuFeedbackSlide(projectId, weekIds) {
 
   return {
     type: "casu_feedback",
+    _facts: {
+      bestFieldByCasu: data.fields[0]?.field ?? null,
+      worstFieldByCasu: data.fields[data.fields.length - 1]?.field ?? null,
+    },
     title: "What CASU Anchors and Leads See in Their Fields",
     subtitle: `CASU team's feedback for the Profiling team · ${weekIds.length} weeks`,
     cards,
@@ -571,6 +609,10 @@ async function buildTeamTagsSlide(projectId, weekIds) {
 
   return {
     type: "team_tags",
+    _facts: {
+      topStrengthTag: data.strengths[0]?.tag ?? null,
+      topWeaknessTag: data.weaknesses[0]?.tag ?? null,
+    },
     title: "Strengths and Areas of Improvement for the Team",
     subtitle: `Team strengths & growth areas · cumulative, ${weekIds.length} weeks`,
     strengths: data.strengths.map((s) => [s.tag, `${s.count} · ${s.pct}%`]),
@@ -609,8 +651,9 @@ export async function buildReportSpec(projectId, weekIds, weekLabel) {
   for (const b of SLIDE_BUILDERS) {
     const entry = b.needsWeekIds ? await b.build(projectId, weekIds) : await b.build(projectId);
     if (entry) {
-      slides.push(entry);
-      facts[b.key] = { title: entry.title, callout: entry.callout };
+      const { _facts, ...slide } = entry;
+      slides.push(slide);
+      facts[b.key] = { title: entry.title, callout: entry.callout, ..._facts };
     } else {
       facts[b.key] = null;
     }

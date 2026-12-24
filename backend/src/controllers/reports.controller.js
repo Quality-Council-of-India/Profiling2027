@@ -4,6 +4,7 @@ import {
   generateReport,
   listReports,
   downloadReport,
+  getReportDiff,
 } from "../services/reports.js";
 
 const generateSchema = z.object({
@@ -57,6 +58,18 @@ export async function download(req, res, next) {
     const result = await downloadReport(req.user.project_id, reportId, format);
     if (!result) return res.status(404).json({ error: "Report not found" });
     sendFile(res, result.report.title.replace(/[^\w\- ]/g, ""), result.buffer, result.format);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function diff(req, res, next) {
+  try {
+    const reportId = Number(req.params.id);
+    const againstId = req.query.against ? Number(req.query.against) : undefined;
+    const result = await getReportDiff(req.user.project_id, reportId, againstId);
+    if (!result) return res.status(404).json({ error: "Report not found" });
+    res.json(result);
   } catch (err) {
     next(err);
   }

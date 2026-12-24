@@ -195,6 +195,10 @@ export const reportsApi = {
   // object URL from it to preview inline (e.g. in an <iframe>).
   fetchFile: (id, format = "pptx") =>
     api.get(`/reports/${id}/download?format=${format}`, { responseType: "blob" }).then((r) => r.data),
+  // Diffs against the chronologically previous version by default; pass
+  // againstId to compare against a specific other one instead.
+  diff: (id, againstId) =>
+    api.get(`/reports/${id}/diff${againstId ? `?against=${againstId}` : ""}`).then((r) => r.data),
   download: async (id, format, filename) => {
     const blob = await reportsApi.fetchFile(id, format);
     downloadBlob(blob, filename);
