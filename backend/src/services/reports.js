@@ -1,6 +1,16 @@
 import { prisma } from "../utils/prisma.js";
 import { buildReportSpec } from "./reportNarrative.js";
 import { renderReportPptx, convertPptxToPdf } from "./reportBuilder.js";
+import { diffReportFacts } from "./reportDiff.js";
+
+const REPORT_SUMMARY_SELECT = {
+  id: true,
+  title: true,
+  week_ids: true,
+  facts: true,
+  created_at: true,
+  created_by: { select: { name: true } },
+};
 
 /** Every closed week for this project, oldest first — the default range when a report isn't given an explicit one. */
 export async function listClosedWeeks(projectId) {
@@ -54,14 +64,7 @@ export async function generateReport(projectId, user, weekIds) {
       spec,
       facts: spec.facts,
     },
-    select: {
-      id: true,
-      title: true,
-      week_ids: true,
-      facts: true,
-      created_at: true,
-      created_by: { select: { name: true } },
-    },
+    select: REPORT_SUMMARY_SELECT,
   });
 
   return report;
@@ -71,14 +74,7 @@ export async function listReports(projectId) {
   const reports = await prisma.generatedReport.findMany({
     where: { project_id: projectId },
     orderBy: { created_at: "desc" },
-    select: {
-      id: true,
-      title: true,
-      week_ids: true,
-      facts: true,
-      created_at: true,
-      created_by: { select: { name: true } },
-    },
+    select: REPORT_SUMMARY_SELECT,
   });
   return reports;
 }
@@ -105,4 +101,34 @@ export async function downloadReport(projectId, reportId, format = "pptx") {
     return { report, buffer: pdfBuffer, format: "pdf" };
   }
   return { report, buffer: pptxBuffer, format: "pptx" };
+}
+
+/**
+ * Diffs one version's `facts` snapshot against another's — by default the
+ * chronologically previous version for this project (the common "what
+ * changed since last time" case), or an explicit `againstId` if given.
+ * Returns null changes (with `against: null`) when there's no earlier
+ * version to compare against, e.g. the very first report ever generated.
+ */
+export async function getReportDiff(projectId, reportId, againstId) {
+  const report = await prisma.generatedReport.findFirst({
+    where: { id: reportId, project_id: projectId },
+    select: REPORT_SUMMARY_SELECT,
+  });
+  if (!report) return null;
+
+  const against = againstId
+    ? await prisma.generatedReport.findFirst({ where: { id: againstId, project_id: projectId }, select: REPORT_SUMMARY_SELECT })
+    : await prisma.generatedReport.findFirst({
+        where: { project_id: projectId, created_at: { lt: report.created_at } },
+        orderBy: { created_at: "desc" },
+        select: REPORT_SUMMARY_SELECT,
+      });
+
+  if (!against) {
+    return { report, against: null, changes: [] };
+  }
+
+  const changes = diffReportFacts(against.facts, report.facts);
+  return { report, against, changes };
 }
