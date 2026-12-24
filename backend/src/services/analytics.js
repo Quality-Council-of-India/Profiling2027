@@ -17,6 +17,18 @@ function clamp(n, lo, hi) {
 const NONE_TAG = "None";
 const excludeNoneTag = (tags) => tags.filter((t) => t !== NONE_TAG);
 
+// A flat, factual remark can read as genuinely negative without proposing
+// any action at all (e.g. "Disappointing", "Was absent half the week") —
+// hasActionableSignal alone would miss these, since nothing in them says
+// what to DO differently. Checked only as a fallback when a suggestion
+// isn't already actionable, so it only ever moves a response from
+// "positive" to "critical", never the other way.
+const TONE_NEGATIVE_WORDS = ["disappoint", "absent", "poor", "lack", "weak", "struggl", "fail", "concern", "issue", "problem"];
+function suggestionTone(text) {
+  const low = text.toLowerCase();
+  return TONE_NEGATIVE_WORDS.some((w) => low.includes(w)) ? "negative" : "neutral";
+}
+
 /**
  * Who counts for a week-scoped analytics query: anyone currently active
  * (as before), PLUS anyone who has since been deactivated/reshuffled away
@@ -371,6 +383,26 @@ const TEAM_TAGS_TOP_N = 10;
  * peer evaluation response in the selection (not of total tag-selections,
  * so multi-tag responses don't inflate the denominator).
  */
+const OTHERS_TAG = "Others";
+
+/**
+ * What's actually behind the "Others" tag's free text — most of it turns
+ * out to be a disguised non-answer ("NA", "None", ".") typed into the
+ * free-text box instead of the dedicated "None" tag, not a hidden second
+ * theme. Reuses the same substantive/non-substantive classifier the
+ * suggestion-quality checks use, so "disguised non-answer" means the exact
+ * same thing here as it does everywhere else in the product.
+ */
+function splitOthersTexts(texts) {
+  const genuine = [];
+  let nonAnswerCount = 0;
+  for (const t of texts) {
+    if (!t || isNonSubstantive(tokenizeSuggestion(t))) nonAnswerCount += 1;
+    else genuine.push(t);
+  }
+  return { total: texts.length, nonAnswerCount, genuineCount: genuine.length, genuineSamples: genuine.slice(0, 5) };
+}
+
 export async function getTeamTagFrequency(projectId, weekIds, scope, field) {
   const users = filterByField(
     await prisma.user.findMany({
@@ -379,7 +411,7 @@ export async function getTeamTagFrequency(projectId, weekIds, scope, field) {
         computedScores: { where: { week_id: { in: weekIds } } },
         evaluationsReceived: {
           where: { week_id: { in: weekIds }, eval_type: "peer" },
-          select: { strengths_tags: true, weakness_tags: true },
+          select: { strengths_tags: true, weakness_tags: true, strengths_other_text: true, weakness_other_text: true },
         },
       },
     }),
@@ -389,12 +421,16 @@ export async function getTeamTagFrequency(projectId, weekIds, scope, field) {
 
   const strengthFreq = {};
   const weaknessFreq = {};
+  const strengthOthersTexts = [];
+  const weaknessOthersTexts = [];
   let responseCount = 0;
   for (const u of users) {
     for (const e of u.evaluationsReceived) {
       responseCount += 1;
       for (const tag of excludeNoneTag(e.strengths_tags)) strengthFreq[tag] = (strengthFreq[tag] || 0) + 1;
       for (const tag of excludeNoneTag(e.weakness_tags)) weaknessFreq[tag] = (weaknessFreq[tag] || 0) + 1;
+      if (e.strengths_tags.includes(OTHERS_TAG) && e.strengths_other_text) strengthOthersTexts.push(e.strengths_other_text);
+      if (e.weakness_tags.includes(OTHERS_TAG) && e.weakness_other_text) weaknessOthersTexts.push(e.weakness_other_text);
     }
   }
 
@@ -404,7 +440,15 @@ export async function getTeamTagFrequency(projectId, weekIds, scope, field) {
       .sort((a, b) => b.count - a.count)
       .slice(0, TEAM_TAGS_TOP_N);
 
-  return { strengths: topSorted(strengthFreq), weaknesses: topSorted(weaknessFreq), responseCount };
+  return {
+    strengths: topSorted(strengthFreq),
+    weaknesses: topSorted(weaknessFreq),
+    responseCount,
+    othersBreakdown: {
+      strengths: splitOthersTexts(strengthOthersTexts),
+      weaknesses: splitOthersTexts(weaknessOthersTexts),
+    },
+  };
 }
 
 const TAG_TREND_TOP_N = 5;
@@ -1774,4 +1818,273 @@ export async function getDashboardSignals(projectId, asOfWeekId) {
   };
 
   return { decliningPerformers, weeklyTagLeaders, suggestionLeaders, weeklySuggestionLeaders };
+}
+
+const PROFILING_TEAM_ROLES = [ROLES.PROFILER, ROLES.GROUP_ANCHOR, ROLES.PROJECT_LEAD];
+const CASU_ROLES = [ROLES.CASU_ANCHOR, ROLES.CASU_LEAD];
+const MIN_SIGNAL_FOR_TRAIT_PROFILE = 5;
+
+/**
+ * §4.6.NEW Individual Trait Profiles — per person, how peers actually
+ * describe and rate them: tag balance (how often they're picked as a
+ * strength vs. a weakness), suggestion tone (does the written "most
+ * impactful action" feedback read as positive or critical), and how their
+ * own 7-parameter average compares to their own field's average (not a
+ * team-wide percentile — see getFieldHeatmap for the two-step convention
+ * this reuses). `combined` blends tag balance and suggestion tone into one
+ * 0-100 "% positive" figure, used to rank mostPositive/mostCritical.
+ * Requires at least MIN_SIGNAL_FOR_TRAIT_PROFILE combined tag or
+ * suggestion data points — otherwise there's too little signal to say
+ * anything meaningful about the person.
+ */
+export async function getIndividualTraits(projectId, weekIds, scope, field) {
+  const [users, heatmap] = await Promise.all([
+    filterByField(
+      await prisma.user.findMany({
+        where: { project_id: projectId, ...activeOrScoredWhere(weekIds), role: { not: ROLES.ADMIN }, ...roleFilterForScope(scope) },
+        include: {
+          computedScores: { where: { week_id: { in: weekIds } } },
+          evaluationsReceived: {
+            where: { week_id: { in: weekIds }, eval_type: "peer" },
+            select: { strengths_tags: true, weakness_tags: true, improvement_suggestion: true },
+          },
+        },
+      }),
+      weekIds,
+      field
+    ),
+    getFieldHeatmap(projectId, weekIds, scope),
+  ]);
+  const fieldAvgByField = Object.fromEntries(heatmap.map((r) => [r.field, r]));
+
+  const profiles = [];
+  for (const u of users) {
+    const scores = u.computedScores;
+    if (scores.length === 0) continue;
+    const ownParams = Object.fromEntries(
+      PARAM_FIELDS.map((p) => [p.label, scores.reduce((a, s) => a + Number(s[`${p.key}_peer`]), 0) / scores.length])
+    );
+    const fields = fieldList(effectiveField(u, weekIds));
+    const fieldAvgRow = fieldAvgByField[fields[0]];
+    const fieldAvgParams = fieldAvgRow || ownParams;
+    const devs = PARAM_FIELDS.map((p) => ({ param: p.label, dev: ownParams[p.label] - fieldAvgParams[p.label] }));
+    devs.sort((a, b) => b.dev - a.dev);
+    const meanDev = devs.reduce((s, d) => s + d.dev, 0) / devs.length;
+    const spread = devs[0].dev - devs[devs.length - 1].dev;
+
+    const strengthFreq = {};
+    const weaknessFreq = {};
+    let strengthCount = 0;
+    let weaknessCount = 0;
+    let posCount = 0;
+    let critCount = 0;
+    const posTexts = [];
+    const critTexts = [];
+    for (const e of u.evaluationsReceived) {
+      for (const t of excludeNoneTag(e.strengths_tags)) {
+        strengthFreq[t] = (strengthFreq[t] || 0) + 1;
+        strengthCount += 1;
+      }
+      for (const t of excludeNoneTag(e.weakness_tags)) {
+        weaknessFreq[t] = (weaknessFreq[t] || 0) + 1;
+        weaknessCount += 1;
+      }
+      const text = e.improvement_suggestion;
+      if (!text || isNonSubstantive(tokenizeSuggestion(text))) continue;
+      if (hasActionableSignal(text) || suggestionTone(text) === "negative") {
+        critCount += 1;
+        critTexts.push(text);
+      } else {
+        posCount += 1;
+        posTexts.push(text);
+      }
+    }
+    const tagTotal = strengthCount + weaknessCount;
+    const suggTotal = posCount + critCount;
+    if (tagTotal < MIN_SIGNAL_FOR_TRAIT_PROFILE && suggTotal < MIN_SIGNAL_FOR_TRAIT_PROFILE) continue;
+    const tagShare = tagTotal ? strengthCount / tagTotal : null;
+    const suggShare = suggTotal ? posCount / suggTotal : null;
+    const parts = [tagShare, suggShare].filter((x) => x !== null);
+    const combined = Math.round((parts.reduce((a, b) => a + b, 0) / parts.length) * 100);
+
+    profiles.push({
+      id: u.id,
+      name: u.name,
+      role: u.role,
+      field: fields[0] || null,
+      strengthCount,
+      weaknessCount,
+      posCount,
+      critCount,
+      combined,
+      topStrengths: Object.entries(strengthFreq).sort((a, b) => b[1] - a[1]).slice(0, 2),
+      topWeaknesses: Object.entries(weaknessFreq).sort((a, b) => b[1] - a[1]).slice(0, 2),
+      posTexts: posTexts.slice(0, 3),
+      critTexts: critTexts.slice(0, 3),
+      ownParams: Object.fromEntries(Object.entries(ownParams).map(([k, v]) => [k, Math.round(v * 100) / 100])),
+      fieldAvgParams: Object.fromEntries(Object.entries(fieldAvgParams).map(([k, v]) => [k, Math.round(v * 100) / 100])),
+      meanDev: Math.round(meanDev * 100) / 100,
+      spread: Math.round(spread * 100) / 100,
+      strongestParam: devs[0],
+      weakestParam: devs[devs.length - 1],
+    });
+  }
+
+  const byCombinedDesc = [...profiles].sort((a, b) => b.combined - a.combined);
+  const byCombinedAsc = [...profiles].sort((a, b) => a.combined - b.combined);
+  return {
+    mostPositive: byCombinedDesc.slice(0, 5),
+    mostCritical: byCombinedAsc.slice(0, 5),
+    all: byCombinedDesc,
+  };
+}
+
+/**
+ * §4.6.NEW CASU Feedback for the Profiling Team — what CASU Anchors/Leads
+ * specifically say about Profilers/Group Anchors/Project Leads, per field.
+ * Respects the real evaluation structure: CASU Anchors evaluate Profilers
+ * and Group Anchors in their own field; CASU Leads evaluate Project Leads
+ * and Group Anchors, but never Profilers directly (see peer-mapping rules)
+ * — that pairing genuinely has zero data, not a bug.
+ */
+export async function getCasuFeedbackForProfilingTeam(projectId, weekIds) {
+  const rows = await prisma.evaluation.findMany({
+    where: {
+      eval_type: "peer",
+      week_id: { in: weekIds },
+      evaluator: { project_id: projectId, role: { in: CASU_ROLES } },
+      evaluatee: { role: { in: PROFILING_TEAM_ROLES } },
+    },
+    select: {
+      strengths_tags: true,
+      weakness_tags: true,
+      improvement_suggestion: true,
+      evaluator: { select: { role: true } },
+      evaluatee: { select: { id: true, name: true, role: true, field: true } },
+    },
+  });
+
+  const pairCounts = {};
+  const byUser = new Map();
+  for (const r of rows) {
+    const pairKey = `${r.evaluator.role}->${r.evaluatee.role}`;
+    pairCounts[pairKey] = (pairCounts[pairKey] || 0) + 1;
+    const id = r.evaluatee.id;
+    if (!byUser.has(id)) {
+      byUser.set(id, { user: r.evaluatee, strengthCount: 0, weaknessCount: 0, posCount: 0, critCount: 0, posTexts: [], critTexts: [] });
+    }
+    const rec = byUser.get(id);
+    rec.strengthCount += excludeNoneTag(r.strengths_tags).length;
+    rec.weaknessCount += excludeNoneTag(r.weakness_tags).length;
+    const text = r.improvement_suggestion;
+    if (text && !isNonSubstantive(tokenizeSuggestion(text))) {
+      if (hasActionableSignal(text) || suggestionTone(text) === "negative") {
+        rec.critCount += 1;
+        rec.critTexts.push(text);
+      } else {
+        rec.posCount += 1;
+        rec.posTexts.push(text);
+      }
+    }
+  }
+
+  const people = [];
+  for (const rec of byUser.values()) {
+    const tagTotal = rec.strengthCount + rec.weaknessCount;
+    const suggTotal = rec.posCount + rec.critCount;
+    if (tagTotal < 2 && suggTotal < 2) continue;
+    const tagShare = tagTotal ? rec.strengthCount / tagTotal : null;
+    const suggShare = suggTotal ? rec.posCount / suggTotal : null;
+    const parts = [tagShare, suggShare].filter((x) => x !== null);
+    const combined = Math.round((parts.reduce((a, b) => a + b, 0) / parts.length) * 100);
+    people.push({
+      id: rec.user.id,
+      name: rec.user.name,
+      role: rec.user.role,
+      field: rec.user.field,
+      combined,
+      posTexts: rec.posTexts.slice(0, 3),
+      critTexts: rec.critTexts.slice(0, 3),
+    });
+  }
+
+  const byField = new Map();
+  for (const p of people) {
+    for (const f of fieldList(p.field)) {
+      if (!byField.has(f)) byField.set(f, []);
+      byField.get(f).push(p);
+    }
+  }
+  const fields = [...byField.entries()].map(([field, list]) => {
+    const sorted = [...list].sort((a, b) => b.combined - a.combined);
+    return {
+      field,
+      memberCount: list.length,
+      overallPositivePct: Math.round(list.reduce((a, p) => a + p.combined, 0) / list.length),
+      mostAppreciated: sorted[0],
+      mostCriticized: sorted[sorted.length - 1],
+    };
+  });
+  fields.sort((a, b) => b.overallPositivePct - a.overallPositivePct);
+
+  return {
+    totalEvaluations: rows.length,
+    pairCounts,
+    fields,
+  };
+}
+
+const RECOVERY_MIN_WEEKS = 2;
+
+/**
+ * §4.6.NEW Recovery After a Dip — of every week-over-week drop in a
+ * person's own Total Peer Score (within the selected week range), what
+ * share recovered (came back up) the very next week they were scored.
+ * "Recovered" is deliberately just "went up next time," not a causal
+ * claim about why — see the mid-cycle deck's framing of this same stat.
+ */
+export async function getRecoveryAfterDip(projectId, weekIds, scope) {
+  const weeks = await prisma.week.findMany({
+    where: { id: { in: weekIds }, project_id: projectId },
+    orderBy: { week_number: "asc" },
+  });
+  if (weeks.length < RECOVERY_MIN_WEEKS) {
+    return { dipCount: 0, recoveredCount: 0, recoveryPct: null, weeksCounted: weeks.length, userSeries: [] };
+  }
+  const weekMeta = new Map(weeks.map((w) => [w.id, { label: w.label, weekNumber: w.week_number }]));
+
+  const users = await prisma.user.findMany({
+    where: { project_id: projectId, ...activeOrScoredWhere(weekIds), role: { not: ROLES.ADMIN }, ...roleFilterForScope(scope) },
+    include: { computedScores: { where: { week_id: { in: weekIds } } } },
+  });
+
+  let dipCount = 0;
+  let recoveredCount = 0;
+  const userSeries = [];
+  for (const u of users) {
+    const series = u.computedScores
+      .map((s) => ({ weekId: s.week_id, weekNumber: weekMeta.get(s.week_id)?.weekNumber, label: weekMeta.get(s.week_id)?.label, totalPeer: Number(s.total_peer) }))
+      .filter((p) => p.weekNumber !== undefined)
+      .sort((a, b) => a.weekNumber - b.weekNumber);
+    if (series.length < RECOVERY_MIN_WEEKS) continue;
+
+    const dips = [];
+    for (let i = 1; i < series.length; i++) {
+      if (series[i].totalPeer >= series[i - 1].totalPeer) continue;
+      dipCount += 1;
+      const next = series[i + 1];
+      const recovered = next ? next.totalPeer > series[i].totalPeer : false;
+      if (recovered) recoveredCount += 1;
+      dips.push({ atWeekNumber: series[i].weekNumber, recovered });
+    }
+    userSeries.push({ id: u.id, name: u.name, role: u.role, field: u.field, series, dips });
+  }
+
+  return {
+    dipCount,
+    recoveredCount,
+    recoveryPct: dipCount > 0 ? Math.round((recoveredCount / dipCount) * 100) : null,
+    weeksCounted: weeks.length,
+    userSeries,
+  };
 }

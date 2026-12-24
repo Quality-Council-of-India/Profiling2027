@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toPng } from "html-to-image";
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { useAuth } from "../context/AuthContext.jsx";
 import { weeksApi, scoresApi, analyticsApi, adminApi } from "../api/endpoints.js";
@@ -182,6 +183,31 @@ export default function AnalyticsPage() {
     queryFn: () => analyticsApi.teamTrajectory(selectedWeekIds),
     enabled: isAggregate && selectedWeekIds.length > 0,
   });
+  const recoveryAfterDipQuery = useQuery({
+    queryKey: ["recoveryAfterDip", selectedWeekIds],
+    queryFn: () => analyticsApi.recoveryAfterDip(selectedWeekIds),
+    enabled: isAggregate && isMulti,
+  });
+  const identicalMutualFeedbackQuery = useQuery({
+    queryKey: ["identicalMutualFeedback", selectedWeekIds],
+    queryFn: () => analyticsApi.identicalMutualFeedback(selectedWeekIds),
+    enabled: isAggregate && selectedWeekIds.length > 0,
+  });
+  const individualTraitsQuery = useQuery({
+    queryKey: ["individualTraits", selectedWeekIds, analyticsField],
+    queryFn: () => analyticsApi.individualTraits(selectedWeekIds, analyticsField),
+    enabled: isAggregate && selectedWeekIds.length > 0,
+  });
+  const casuFeedbackQuery = useQuery({
+    queryKey: ["casuFeedback", selectedWeekIds],
+    queryFn: () => analyticsApi.casuFeedback(selectedWeekIds),
+    enabled: isAggregate && selectedWeekIds.length > 0,
+  });
+  const completionTrendQuery = useQuery({
+    queryKey: ["completionTrend", selectedWeekIds],
+    queryFn: () => analyticsApi.completionTrend(selectedWeekIds),
+    enabled: isAggregate && isMulti,
+  });
 
   // Master-Admin-only visibility switches for the 7 Team-Wide Analytics
   // cards below, shared project-wide — everyone else (other Admins,
@@ -189,6 +215,29 @@ export default function AnalyticsPage() {
   // Defaulting a not-yet-loaded/unknown key to "on" matches the backend's
   // own default and avoids a flash of missing cards while this loads.
   const isMasterAdmin = !!user.is_master_admin;
+  // Image export is available to any Admin (incl. the Master Admin — every
+  // Master Admin account also has role "admin"), unlike the visibility
+  // toggle above which is Master-Admin-only.
+  const isAdminRole = user.role === "admin";
+  const exportCardAsImage = async (cardKey, filename) => {
+    const node = document.querySelector(`[data-export-card="${cardKey}"]`);
+    if (!node) return;
+    try {
+      const dataUrl = await toPng(node, {
+        backgroundColor: "#ffffff",
+        pixelRatio: 2,
+        filter: (el) => el?.getAttribute?.("data-export-exclude") !== "true",
+      });
+      const link = document.createElement("a");
+      link.download = `${filename}.png`;
+      link.href = dataUrl;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (err) {
+      console.error("Failed to export card as image", err);
+    }
+  };
   const cardSettingsQuery = useQuery({
     queryKey: ["analyticsCardSettings"],
     queryFn: analyticsApi.cardSettings,
@@ -472,7 +521,7 @@ export default function AnalyticsPage() {
           </div>
 
           {showCard("heatmap") && (
-          <Card className="p-5">
+          <Card className="p-5" data-export-card="heatmap">
             <div className="flex items-start justify-between gap-2 mb-1">
               <h2 className="text-sm font-semibold text-slate-800">Field-Wise Performance Heatmap (Peer Scores)</h2>
               {isMasterAdmin && (
@@ -481,6 +530,9 @@ export default function AnalyticsPage() {
                   pending={cardSettingsMutation.isPending}
                   onToggle={() => toggleCard("heatmap", cardSettings.heatmap !== false)}
                 />
+              )}
+              {isAdminRole && (
+                <CardExportButton cardKey="heatmap" filename="Field-Wise Performance Heatmap" onExport={exportCardAsImage} />
               )}
             </div>
             <CalcGuide>
@@ -507,7 +559,7 @@ export default function AnalyticsPage() {
           {(showCard("sapa") || showCard("quadrant")) && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {showCard("sapa") && (
-            <Card className={`p-5 h-full flex flex-col ${!showCard("quadrant") ? "lg:col-span-2" : ""}`}>
+            <Card className={`p-5 h-full flex flex-col ${!showCard("quadrant") ? "lg:col-span-2" : ""}`} data-export-card="sapa">
               <div className="flex items-start justify-between gap-2 mb-4">
                 <h2 className="text-sm font-semibold text-slate-800">SAPA Distribution by Role</h2>
                 {isMasterAdmin && (
@@ -516,6 +568,9 @@ export default function AnalyticsPage() {
                     pending={cardSettingsMutation.isPending}
                     onToggle={() => toggleCard("sapa", cardSettings.sapa !== false)}
                   />
+                )}
+                {isAdminRole && (
+                  <CardExportButton cardKey="sapa" filename="SAPA Distribution by Role" onExport={exportCardAsImage} />
                 )}
               </div>
               <CalcGuide>
@@ -536,7 +591,7 @@ export default function AnalyticsPage() {
             </Card>
             )}
             {showCard("quadrant") && (
-            <Card className={`p-5 h-full flex flex-col ${!showCard("sapa") ? "lg:col-span-2" : ""}`}>
+            <Card className={`p-5 h-full flex flex-col ${!showCard("sapa") ? "lg:col-span-2" : ""}`} data-export-card="quadrant">
               <div className="flex items-start justify-between gap-2 mb-4">
                 <h2 className="text-sm font-semibold text-slate-800">Quadrant Analysis — Performance vs Sentiment</h2>
                 {isMasterAdmin && (
@@ -545,6 +600,9 @@ export default function AnalyticsPage() {
                     pending={cardSettingsMutation.isPending}
                     onToggle={() => toggleCard("quadrant", cardSettings.quadrant !== false)}
                   />
+                )}
+                {isAdminRole && (
+                  <CardExportButton cardKey="quadrant" filename="Quadrant Analysis" onExport={exportCardAsImage} />
                 )}
               </div>
               <CalcGuide>
@@ -605,7 +663,7 @@ export default function AnalyticsPage() {
           )}
 
           {showCard("parameterAlignment") && (
-          <Card className="p-5">
+          <Card className="p-5" data-export-card="parameterAlignment">
             <div className="flex items-start justify-between gap-2 mb-1">
               <h2 className="text-sm font-semibold text-slate-800">Per-Parameter Alignment — Self vs Peer</h2>
               {isMasterAdmin && (
@@ -614,6 +672,9 @@ export default function AnalyticsPage() {
                   pending={cardSettingsMutation.isPending}
                   onToggle={() => toggleCard("parameterAlignment", cardSettings.parameterAlignment !== false)}
                 />
+              )}
+              {isAdminRole && (
+                <CardExportButton cardKey="parameterAlignment" filename="Per-Parameter Alignment" onExport={exportCardAsImage} />
               )}
             </div>
             <p className="text-xs text-slate-500 mb-2">
@@ -675,7 +736,7 @@ export default function AnalyticsPage() {
           {(showCard("teamTags") || showCard("teamFocus")) && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {showCard("teamTags") && (
-            <Card className={`p-5 ${!showCard("teamFocus") ? "lg:col-span-2" : ""}`}>
+            <Card className={`p-5 ${!showCard("teamFocus") ? "lg:col-span-2" : ""}`} data-export-card="teamTags">
               <div className="flex items-start justify-between gap-2 mb-1">
                 <h2 className="text-sm font-semibold text-slate-800">Team Strengths & Growth Areas</h2>
                 {isMasterAdmin && (
@@ -684,6 +745,9 @@ export default function AnalyticsPage() {
                     pending={cardSettingsMutation.isPending}
                     onToggle={() => toggleCard("teamTags", cardSettings.teamTags !== false)}
                   />
+                )}
+                {isAdminRole && (
+                  <CardExportButton cardKey="teamTags" filename="Team Strengths and Growth Areas" onExport={exportCardAsImage} />
                 )}
               </div>
               <p className="text-xs text-slate-500 mb-2">Most-selected Strength and Area of Improvement tags across every peer evaluation in your selection.</p>
@@ -701,6 +765,11 @@ export default function AnalyticsPage() {
               ) : (
                 <>
                   <TeamTagsCallout strengths={teamTagsQuery.data.strengths} weaknesses={teamTagsQuery.data.weaknesses} />
+                  <OthersBreakdownNote
+                    weaknesses={teamTagsQuery.data.weaknesses}
+                    strengths={teamTagsQuery.data.strengths}
+                    breakdown={teamTagsQuery.data.othersBreakdown}
+                  />
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <button
                       type="button"
@@ -792,7 +861,7 @@ export default function AnalyticsPage() {
             )}
 
             {showCard("teamFocus") && (
-            <Card className={`p-5 ${!showCard("teamTags") ? "lg:col-span-2" : ""}`}>
+            <Card className={`p-5 ${!showCard("teamTags") ? "lg:col-span-2" : ""}`} data-export-card="teamFocus">
               <div className="flex items-start justify-between gap-2 mb-1">
                 <h2 className="text-sm font-semibold text-slate-800">What the Team Should Focus On</h2>
                 {isMasterAdmin && (
@@ -801,6 +870,9 @@ export default function AnalyticsPage() {
                     pending={cardSettingsMutation.isPending}
                     onToggle={() => toggleCard("teamFocus", cardSettings.teamFocus !== false)}
                   />
+                )}
+                {isAdminRole && (
+                  <CardExportButton cardKey="teamFocus" filename="What the Team Should Focus On" onExport={exportCardAsImage} />
                 )}
               </div>
               <p className="text-xs text-slate-500 mb-2">
@@ -841,7 +913,7 @@ export default function AnalyticsPage() {
           )}
 
           {showCard("teamMomentum") && (
-          <Card className="p-5">
+          <Card className="p-5" data-export-card="teamMomentum">
             <div className="flex items-start justify-between gap-2 mb-1">
               <h2 className="text-sm font-semibold text-slate-800">Team Momentum</h2>
               {isMasterAdmin && (
@@ -850,6 +922,9 @@ export default function AnalyticsPage() {
                   pending={cardSettingsMutation.isPending}
                   onToggle={() => toggleCard("teamMomentum", cardSettings.teamMomentum !== false)}
                 />
+              )}
+              {isAdminRole && (
+                <CardExportButton cardKey="teamMomentum" filename="Team Momentum" onExport={exportCardAsImage} />
               )}
             </div>
             <p className="text-xs text-slate-500 mb-2">
@@ -866,6 +941,178 @@ export default function AnalyticsPage() {
               <ErrorBanner message="Failed to load team momentum" />
             ) : (
               <TeamMomentum data={teamTrajectoryQuery.data} />
+            )}
+          </Card>
+          )}
+
+          {showCard("recoveryAfterDip") && (
+          <Card className="p-5" data-export-card="recoveryAfterDip">
+            <div className="flex items-start justify-between gap-2 mb-1">
+              <h2 className="text-sm font-semibold text-slate-800">Recovery After a Dip</h2>
+              {isMasterAdmin && (
+                <CardVisibilityToggle
+                  enabled={cardSettings.recoveryAfterDip !== false}
+                  pending={cardSettingsMutation.isPending}
+                  onToggle={() => toggleCard("recoveryAfterDip", cardSettings.recoveryAfterDip !== false)}
+                />
+              )}
+              {isAdminRole && (
+                <CardExportButton cardKey="recoveryAfterDip" filename="Recovery After a Dip" onExport={exportCardAsImage} />
+              )}
+            </div>
+            <p className="text-xs text-slate-500 mb-2">
+              Of every week-over-week drop in a person's own Total Peer Score, what share came back up the very
+              next week they were scored. Select 2+ weeks to see this.
+            </p>
+            <CalcGuide>
+              <p>"Recovered" means the score went up the very next week that person was scored — not a causal claim about why.</p>
+              <p>Only within your selected weeks — a wider selection (e.g. "Cumulative") sees more of the full cycle's dips.</p>
+            </CalcGuide>
+            {!isMulti ? (
+              <p className="text-sm text-slate-400 text-center py-8">Select 2 or more weeks to see recovery patterns.</p>
+            ) : recoveryAfterDipQuery.isLoading ? (
+              <Spinner />
+            ) : recoveryAfterDipQuery.isError ? (
+              <ErrorBanner message="Failed to load recovery data" />
+            ) : (
+              <RecoveryAfterDip data={recoveryAfterDipQuery.data} />
+            )}
+          </Card>
+          )}
+
+          {(showCard("individualTraits") || showCard("casuFeedback")) && (
+          <div className="grid grid-cols-1 gap-4">
+            {showCard("individualTraits") && (
+            <Card className="p-5" data-export-card="individualTraits">
+              <div className="flex items-start justify-between gap-2 mb-1">
+                <h2 className="text-sm font-semibold text-slate-800">Most Positive & Most Critical Feedback</h2>
+                {isMasterAdmin && (
+                  <CardVisibilityToggle
+                    enabled={cardSettings.individualTraits !== false}
+                    pending={cardSettingsMutation.isPending}
+                    onToggle={() => toggleCard("individualTraits", cardSettings.individualTraits !== false)}
+                  />
+                )}
+                {isAdminRole && (
+                  <CardExportButton cardKey="individualTraits" filename="Most Positive and Most Critical Feedback" onExport={exportCardAsImage} />
+                )}
+              </div>
+              <p className="text-xs text-slate-500 mb-2">
+                Who peers describe most positively and most critically, combining tag balance and written
+                suggestion tone — not just tag counts.
+              </p>
+              <CalcGuide>
+                <p>"Basis" shows the two ingredients behind the % figure: Tags = strength vs. weakness tag mentions received; Suggestions = how many "most impactful action" answers read positive vs. critical.</p>
+                <p>A flat, factual-sounding critical remark counts even if it proposes no action (e.g. "Disappointing") — not just suggestions phrased as "should"/"needs to".</p>
+                <p>Requires at least 5 combined tag or suggestion data points — too little signal otherwise.</p>
+              </CalcGuide>
+              {individualTraitsQuery.isLoading ? (
+                <Spinner />
+              ) : individualTraitsQuery.isError ? (
+                <ErrorBanner message="Failed to load trait data" />
+              ) : (
+                <IndividualTraits data={individualTraitsQuery.data} />
+              )}
+            </Card>
+            )}
+
+            {showCard("casuFeedback") && (
+            <Card className="p-5" data-export-card="casuFeedback">
+              <div className="flex items-start justify-between gap-2 mb-1">
+                <h2 className="text-sm font-semibold text-slate-800">CASU Feedback for the Profiling Team</h2>
+                {isMasterAdmin && (
+                  <CardVisibilityToggle
+                    enabled={cardSettings.casuFeedback !== false}
+                    pending={cardSettingsMutation.isPending}
+                    onToggle={() => toggleCard("casuFeedback", cardSettings.casuFeedback !== false)}
+                  />
+                )}
+                {isAdminRole && (
+                  <CardExportButton cardKey="casuFeedback" filename="CASU Feedback for the Profiling Team" onExport={exportCardAsImage} />
+                )}
+              </div>
+              <p className="text-xs text-slate-500 mb-2">
+                What CASU Anchors/Leads specifically say about Profilers, Group Anchors & Project Leads, per field.
+              </p>
+              <CalcGuide>
+                <p>Only evaluations where a CASU Anchor or CASU Lead is the evaluator, and a Profiler/Group Anchor/Project Lead is the evaluatee.</p>
+                <p>CASU Leads never evaluate Profilers directly (see peer-mapping rules) — that pairing has zero data by design, not a gap.</p>
+              </CalcGuide>
+              {casuFeedbackQuery.isLoading ? (
+                <Spinner />
+              ) : casuFeedbackQuery.isError ? (
+                <ErrorBanner message="Failed to load CASU feedback" />
+              ) : (
+                <CasuFeedback data={casuFeedbackQuery.data} />
+              )}
+            </Card>
+            )}
+          </div>
+          )}
+
+          {showCard("completionTrend") && (
+          <Card className="p-5" data-export-card="completionTrend">
+            <div className="flex items-start justify-between gap-2 mb-1">
+              <h2 className="text-sm font-semibold text-slate-800">Weekly Completion % Trend</h2>
+              {isMasterAdmin && (
+                <CardVisibilityToggle
+                  enabled={cardSettings.completionTrend !== false}
+                  pending={cardSettingsMutation.isPending}
+                  onToggle={() => toggleCard("completionTrend", cardSettings.completionTrend !== false)}
+                />
+              )}
+              {isAdminRole && (
+                <CardExportButton cardKey="completionTrend" filename="Weekly Completion Percent Trend" onExport={exportCardAsImage} />
+              )}
+            </div>
+            <p className="text-xs text-slate-500 mb-2">
+              Peer and Self evaluation completion rate across your selected weeks, from the Compliance Tracker.
+              Select 2+ weeks to see a trend.
+            </p>
+            <CalcGuide>
+              <p>Peer % = total peer evaluations received ÷ total expected, across everyone. Self % = share of people who submitted their self-evaluation.</p>
+              <p>A week shows no line if it was never properly closed (no compliance snapshot available).</p>
+            </CalcGuide>
+            {!isMulti ? (
+              <p className="text-sm text-slate-400 text-center py-8">Select 2 or more weeks to see the trend.</p>
+            ) : completionTrendQuery.isLoading ? (
+              <Spinner />
+            ) : completionTrendQuery.isError ? (
+              <ErrorBanner message="Failed to load completion trend" />
+            ) : (
+              <CompletionTrendChart points={completionTrendQuery.data.points} />
+            )}
+          </Card>
+          )}
+
+          {showCard("identicalMutualFeedback") && (
+          <Card className="p-5" data-export-card="identicalMutualFeedback">
+            <div className="flex items-start justify-between gap-2 mb-1">
+              <h2 className="text-sm font-semibold text-slate-800">Identical Mutual Feedback</h2>
+              {isMasterAdmin && (
+                <CardVisibilityToggle
+                  enabled={cardSettings.identicalMutualFeedback !== false}
+                  pending={cardSettingsMutation.isPending}
+                  onToggle={() => toggleCard("identicalMutualFeedback", cardSettings.identicalMutualFeedback !== false)}
+                />
+              )}
+              {isAdminRole && (
+                <CardExportButton cardKey="identicalMutualFeedback" filename="Identical Mutual Feedback" onExport={exportCardAsImage} />
+              )}
+            </div>
+            <p className="text-xs text-slate-500 mb-2">
+              Pairs who gave each other the exact same scores and tags the same week — the same signal Data Quality flags, summarized here.
+            </p>
+            <CalcGuide>
+              <p>All 7 scores AND both tag sets matching exactly, in both directions of the same week's pair — real independent agreement on a handful of fields is unremarkable, but all 9 at once is not.</p>
+              <p>See the Data Quality tab to review the actual flagged rows.</p>
+            </CalcGuide>
+            {identicalMutualFeedbackQuery.isLoading ? (
+              <Spinner />
+            ) : identicalMutualFeedbackQuery.isError ? (
+              <ErrorBanner message="Failed to load identical mutual feedback" />
+            ) : (
+              <IdenticalMutualFeedback data={identicalMutualFeedbackQuery.data} />
             )}
           </Card>
           )}
@@ -1027,6 +1274,38 @@ function TeamTagsCallout({ strengths, weaknesses }) {
         </>
       ) : null}
     </p>
+  );
+}
+
+/**
+ * "Others" looks like a hidden recurring theme in the tag-frequency bars,
+ * but it's really just a catch-all free-text box — most of what's typed
+ * into it turns out to be a disguised non-answer ("NA", "None", ".")
+ * rather than a genuine new concern. Only shown when "Others" is actually
+ * in the top-N list for strengths or weaknesses.
+ */
+function OthersBreakdownNote({ strengths, weaknesses, breakdown }) {
+  if (!breakdown) return null;
+  const inTopList = (list) => (list || []).some((r) => r.tag === "Others");
+  const notes = [];
+  if (inTopList(weaknesses) && breakdown.weaknesses.total > 0) notes.push({ side: "Areas of Improvement", ...breakdown.weaknesses });
+  if (inTopList(strengths) && breakdown.strengths.total > 0) notes.push({ side: "Strengths", ...breakdown.strengths });
+  if (notes.length === 0) return null;
+  return (
+    <div className="space-y-1.5 mb-3">
+      {notes.map((n) => {
+        const nonAnswerPct = Math.round((n.nonAnswerCount / n.total) * 100);
+        return (
+          <p key={n.side} className="text-xs text-amber-800 bg-amber-50 border border-amber-100 rounded-md px-3 py-2">
+            "Others" ({n.side}) isn't really a hidden theme — {nonAnswerPct}% of it ({n.nonAnswerCount} of {n.total}) is
+            "NA"/"None"/similar typed into free text instead of the dedicated "None" tag.
+            {n.genuineSamples.length > 0 && (
+              <> Genuine examples: {n.genuineSamples.slice(0, 3).map((s) => `"${s}"`).join(", ")}.</>
+            )}
+          </p>
+        );
+      })}
+    </div>
   );
 }
 
@@ -1210,6 +1489,24 @@ function CardVisibilityToggle({ enabled, pending, onToggle }) {
   );
 }
 
+/** Admin/Master-Admin-only "download as image" button for an Analytics card — see exportCardAsImage. */
+function CardExportButton({ cardKey, filename, onExport }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onExport(cardKey, filename)}
+      title="Download this card as an image"
+      aria-label="Download this card as an image"
+      data-export-exclude="true"
+      className="flex-shrink-0 text-slate-400 hover:text-slate-600 p-1 -m-1 rounded hover:bg-slate-100 transition-standard"
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 21h16" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </button>
+  );
+}
+
 /** Small "ⓘ" affordance with a native hover/focus tooltip — for a one-line explanation that doesn't need its own collapsible CalcGuide section. */
 function InfoTooltip({ text }) {
   return (
@@ -1359,6 +1656,209 @@ function SapaMemberGroup({ label, color, members }) {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+function RecoveryAfterDip({ data }) {
+  const { dipCount, recoveredCount, recoveryPct, userSeries } = data;
+  if (dipCount === 0) {
+    return <p className="text-sm text-slate-400 text-center py-8">No score dips in this selection.</p>;
+  }
+  const withDips = [...userSeries].filter((u) => u.dips.length > 0).sort((a, b) => b.dips.length - a.dips.length).slice(0, 10);
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-3 gap-3">
+        <StatCard label="Dips" value={dipCount} />
+        <StatCard label="Recovered" value={recoveredCount} />
+        <StatCard label="Recovery Rate" value={`${recoveryPct}%`} tone="success" />
+      </div>
+      <div>
+        <p className="text-xs font-medium text-slate-600 mb-2">People with the most dips in this selection</p>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-slate-500 border-b border-slate-100">
+                <th className="py-1.5 pr-2">Name</th>
+                <th className="py-1.5 pr-2">Role</th>
+                <th className="py-1.5 pr-2">Field</th>
+                <th className="py-1.5 pr-2 text-right">Dips</th>
+                <th className="py-1.5 text-right">Recovered</th>
+              </tr>
+            </thead>
+            <tbody>
+              {withDips.map((u) => (
+                <tr key={u.id} className="border-b border-slate-50">
+                  <td className="py-1.5 pr-2 text-slate-800">{u.name}</td>
+                  <td className="py-1.5 pr-2 text-slate-500">{ROLE_LABELS[u.role] || u.role}</td>
+                  <td className="py-1.5 pr-2 text-slate-500">{u.field || "—"}</td>
+                  <td className="py-1.5 pr-2 text-right text-slate-700">{u.dips.length}</td>
+                  <td className="py-1.5 text-right text-slate-700">{u.dips.filter((d) => d.recovered).length}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function traitBasis(p) {
+  const tagTotal = p.strengthCount + p.weaknessCount;
+  const suggTotal = p.posCount + p.critCount;
+  const parts = [];
+  if (tagTotal) parts.push(`Tags: ${p.strengthCount}S/${p.weaknessCount}W (${Math.round((p.strengthCount / tagTotal) * 100)}%)`);
+  if (suggTotal) parts.push(`Suggestions: ${p.posCount}pos/${p.critCount}crit (${Math.round((p.posCount / suggTotal) * 100)}%)`);
+  return parts.join(" · ");
+}
+
+function traitQuote(p, positive) {
+  const texts = positive ? p.posTexts : p.critTexts;
+  if (!texts || texts.length === 0) return "—";
+  return `“${texts[0]}”`;
+}
+
+function IndividualTraitsTable({ people, positive }) {
+  if (!people || people.length === 0) return <p className="text-xs text-slate-400">Not enough data yet.</p>;
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-xs">
+        <thead>
+          <tr className={`text-left border-b ${positive ? "border-green-100" : "border-red-100"}`}>
+            <th className="py-1.5 pr-2">Name</th>
+            <th className="py-1.5 pr-2">Role</th>
+            <th className="py-1.5 pr-2 text-right">% positive</th>
+            <th className="py-1.5 pr-2">Basis</th>
+            <th className="py-1.5">Representative quote</th>
+          </tr>
+        </thead>
+        <tbody>
+          {people.map((p) => (
+            <tr key={p.id} className="border-b border-slate-50">
+              <td className="py-1.5 pr-2 text-slate-800">{p.name}</td>
+              <td className="py-1.5 pr-2 text-slate-500">{ROLE_LABELS[p.role] || p.role}</td>
+              <td className={`py-1.5 pr-2 text-right font-medium ${positive ? "text-green-700" : "text-red-700"}`}>{p.combined}%</td>
+              <td className="py-1.5 pr-2 text-slate-500">{traitBasis(p)}</td>
+              <td className="py-1.5 text-slate-600 italic">{traitQuote(p, positive)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function IndividualTraits({ data }) {
+  const { mostPositive, mostCritical } = data;
+  return (
+    <div className="space-y-4">
+      <div>
+        <p className="text-xs font-medium text-green-700 uppercase tracking-wide mb-2">Most Positive</p>
+        <IndividualTraitsTable people={mostPositive} positive />
+      </div>
+      <div>
+        <p className="text-xs font-medium text-red-700 uppercase tracking-wide mb-2">Most Critical</p>
+        <IndividualTraitsTable people={mostCritical} positive={false} />
+      </div>
+    </div>
+  );
+}
+
+function CasuFeedback({ data }) {
+  const { totalEvaluations, pairCounts, fields } = data;
+  if (!fields || fields.length === 0) {
+    return <p className="text-sm text-slate-400 text-center py-8">No CASU feedback for the Profiling team in this selection.</p>;
+  }
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-3 text-xs text-slate-500">
+        <span className="font-medium text-slate-700">{totalEvaluations} total evaluations</span>
+        {Object.entries(pairCounts).map(([pair, count]) => (
+          <span key={pair}>{pair.replace("->", " → ")}: {count}</span>
+        ))}
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left text-slate-500 border-b border-slate-100">
+              <th className="py-1.5 pr-2">Field</th>
+              <th className="py-1.5 pr-2 text-right">% Positive</th>
+              <th className="py-1.5 pr-2">Most Appreciated</th>
+              <th className="py-1.5">Most Criticized</th>
+            </tr>
+          </thead>
+          <tbody>
+            {fields.map((f) => (
+              <tr key={f.field} className="border-b border-slate-50 align-top">
+                <td className="py-1.5 pr-2 text-slate-800">{f.field} <span className="text-slate-400">({f.memberCount})</span></td>
+                <td className="py-1.5 pr-2 text-right text-slate-700">{f.overallPositivePct}%</td>
+                <td className="py-1.5 pr-2">
+                  <div className="text-slate-800">{f.mostAppreciated?.name || "—"}</div>
+                  <div className="text-slate-500 italic">{f.mostAppreciated ? traitQuote(f.mostAppreciated, true) : ""}</div>
+                </td>
+                <td className="py-1.5">
+                  <div className="text-slate-800">{f.mostCriticized?.name || "—"}</div>
+                  <div className="text-slate-500 italic">{f.mostCriticized ? traitQuote(f.mostCriticized, false) : ""}</div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function CompletionTrendChart({ points }) {
+  if (!points || points.every((p) => p.peerPct === null && p.selfPct === null)) {
+    return <p className="text-sm text-slate-400 text-center py-8">No completion data for these weeks.</p>;
+  }
+  return (
+    <ResponsiveContainer width="100%" height={260}>
+      <LineChart data={points}>
+        <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" />
+        <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+        <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} unit="%" />
+        <Tooltip />
+        <Legend wrapperStyle={{ fontSize: 11 }} />
+        <Line type="monotone" dataKey="peerPct" name="Peer evaluations" stroke={ACCENT} strokeWidth={2} dot={{ r: 3 }} connectNulls />
+        <Line type="monotone" dataKey="selfPct" name="Self evaluations" stroke="#F97316" strokeWidth={2} dot={{ r: 3 }} connectNulls />
+      </LineChart>
+    </ResponsiveContainer>
+  );
+}
+
+function IdenticalMutualFeedback({ data }) {
+  const { instanceCount, pairCount, maxRepeat, pairs } = data;
+  if (instanceCount === 0) {
+    return <p className="text-sm text-slate-400 text-center py-8">No identical mutual feedback in this selection.</p>;
+  }
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-3 gap-3">
+        <StatCard label="Instances" value={instanceCount} />
+        <StatCard label="Pairs" value={pairCount} />
+        <StatCard label="Max Repeats" value={maxRepeat} />
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left text-slate-500 border-b border-slate-100">
+              <th className="py-1.5 pr-2">Pair</th>
+              <th className="py-1.5 text-right">Weeks Matched</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pairs.slice(0, 10).map((p, i) => (
+              <tr key={i} className="border-b border-slate-50">
+                <td className="py-1.5 pr-2 text-slate-800">{p.userA} ↔ {p.userB}</td>
+                <td className="py-1.5 text-right text-slate-700">{p.weeksMatched}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

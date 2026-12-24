@@ -81,6 +81,13 @@ export const analyticsApi = {
     api.get(`/analytics/dashboard-signals${asOfWeekId ? `?asOf=${asOfWeekId}` : ""}`).then((r) => r.data),
   cardSettings: () => api.get("/analytics/card-settings").then((r) => r.data.settings),
   recognitionCelebration: () => api.get("/analytics/recognition-celebration").then((r) => r.data.celebration),
+  individualTraits: (weekIds, field) =>
+    api.get(`/analytics/individual-traits?weeks=${weekIds.join(",")}${fieldParam(field)}`).then((r) => r.data),
+  casuFeedback: (weekIds) => api.get(`/analytics/casu-feedback?weeks=${weekIds.join(",")}`).then((r) => r.data),
+  recoveryAfterDip: (weekIds) => api.get(`/analytics/recovery-after-dip?weeks=${weekIds.join(",")}`).then((r) => r.data),
+  completionTrend: (weekIds) => api.get(`/analytics/completion-trend?weeks=${weekIds.join(",")}`).then((r) => r.data),
+  identicalMutualFeedback: (weekIds) =>
+    api.get(`/analytics/identical-mutual-feedback?weeks=${weekIds.join(",")}`).then((r) => r.data),
 };
 
 export const dataQualityApi = {

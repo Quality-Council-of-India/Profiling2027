@@ -217,3 +217,65 @@ export async function getDataQualityFlags(projectId, weekId, evalType = "peer", 
 
   return { flagged, totalSubmissionsChecked: rows.length };
 }
+
+/**
+ * Identical Mutual Feedback summary, across one-or-more weeks — a compact
+ * count for the Analytics tab (not the full review-queue row list the
+ * Data Quality tab shows), reusing the exact same detectSignals check so
+ * the number here always agrees with what Data Quality flags. Pairs are
+ * counted once per week regardless of which direction's row is looked at
+ * first, and a pair repeating across several weeks is reported as such
+ * rather than silently inflating the instance count.
+ */
+export async function getIdenticalMutualFeedbackSummary(projectId, weekIds) {
+  const rows = await prisma.evaluation.findMany({
+    where: { eval_type: "peer", week_id: { in: weekIds }, week: { project_id: projectId } },
+    select: {
+      week_id: true,
+      evaluator_id: true,
+      evaluatee_id: true,
+      strengths_tags: true,
+      weakness_tags: true,
+      ...Object.fromEntries(PARAM_FIELDS.map((p) => [p.key, true])),
+    },
+  });
+
+  const rowIndex = new Map();
+  for (const r of rows) rowIndex.set(`${r.week_id}_${r.evaluator_id}_${r.evaluatee_id}`, r);
+
+  const seenPairWeeks = new Set();
+  const byPair = new Map();
+  for (const row of rows) {
+    const mirror = rowIndex.get(`${row.week_id}_${row.evaluatee_id}_${row.evaluator_id}`);
+    if (!mirror) continue;
+    const pairWeekKey = `${row.week_id}_${Math.min(row.evaluator_id, row.evaluatee_id)}_${Math.max(row.evaluator_id, row.evaluatee_id)}`;
+    if (seenPairWeeks.has(pairWeekKey)) continue;
+    const isIdentical =
+      PARAM_FIELDS.every((p) => Number(row[p.key]) === Number(mirror[p.key])) &&
+      sameTagSet(row.strengths_tags, mirror.strengths_tags) &&
+      sameTagSet(row.weakness_tags, mirror.weakness_tags);
+    if (!isIdentical) continue;
+    seenPairWeeks.add(pairWeekKey);
+    const pairKey = `${Math.min(row.evaluator_id, row.evaluatee_id)}_${Math.max(row.evaluator_id, row.evaluatee_id)}`;
+    byPair.set(pairKey, (byPair.get(pairKey) || 0) + 1);
+  }
+
+  const userIds = [...new Set([...byPair.keys()].flatMap((k) => k.split("_").map(Number)))];
+  const users = userIds.length ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [];
+  const nameById = Object.fromEntries(users.map((u) => [u.id, u.name]));
+
+  const pairs = [...byPair.entries()]
+    .map(([key, weeksMatched]) => {
+      const [a, b] = key.split("_").map(Number);
+      return { userA: nameById[a] || null, userB: nameById[b] || null, weeksMatched };
+    })
+    .sort((x, y) => y.weeksMatched - x.weeksMatched);
+
+  const instanceCount = [...byPair.values()].reduce((a, b) => a + b, 0);
+  return {
+    instanceCount,
+    pairCount: byPair.size,
+    maxRepeat: pairs.length ? pairs[0].weeksMatched : 0,
+    pairs,
+  };
+}
