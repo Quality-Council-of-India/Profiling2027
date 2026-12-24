@@ -59,6 +59,16 @@ export async function download(req, res, next) {
     if (!result) return res.status(404).json({ error: "Report not found" });
     sendFile(res, result.report.title.replace(/[^\w\- ]/g, ""), result.buffer, result.format);
   } catch (err) {
+    // TEMPORARY diagnostic for investigating the production download/preview
+    // 500 — admin-only (route already requires ROLES.ADMIN) and opt-in via
+    // ?debug=1, so normal usage is unaffected. Remove once the root cause is
+    // fixed and confirmed in production.
+    if (req.query.debug === "1") {
+      return res.status(500).json({
+        error: "Internal server error",
+        debug: { message: err.message, stack: err.stack },
+      });
+    }
     next(err);
   }
 }
