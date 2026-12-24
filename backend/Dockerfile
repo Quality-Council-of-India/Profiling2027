@@ -3,7 +3,7 @@ FROM node:20-bookworm-slim
 WORKDIR /app
 
 RUN apt-get update && \
-    apt-get install -y openssl ca-certificates python3 python3-pip && \
+    apt-get install -y openssl ca-certificates python3 python3-pip libreoffice-impress && \
     rm -rf /var/lib/apt/lists/* && \
     pip3 install --no-cache-dir --break-system-packages python-pptx==1.0.2
 

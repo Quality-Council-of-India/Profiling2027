@@ -1,6 +1,6 @@
 import { prisma } from "../utils/prisma.js";
 import { buildReportSpec } from "./reportNarrative.js";
-import { renderReportPptx } from "./reportBuilder.js";
+import { renderReportPptx, convertPptxToPdf } from "./reportBuilder.js";
 
 /** Every closed week for this project, oldest first — the default range when a report isn't given an explicit one. */
 export async function listClosedWeeks(projectId) {
@@ -19,11 +19,16 @@ function weekRangeLabel(weeks) {
 }
 
 /**
- * Generates a new report: computes the spec from live data, renders it to
- * a .pptx via the Python engine, and stores a frozen record of what was
- * generated (the full spec, for an exact future re-download, plus a small
- * `facts` subset for the version-history list) — see schema.prisma's
- * GeneratedReport model for why both are kept.
+ * Generates a new report: computes the spec from live data and stores a
+ * frozen record of it (the full spec, so a later Preview/Download always
+ * re-renders exactly what was first generated, immune to any later data
+ * correction, plus a small `facts` subset for the version-history list —
+ * see schema.prisma's GeneratedReport model for why both are kept).
+ *
+ * Deliberately does NOT render a .pptx/PDF here — rendering (and, for PDF,
+ * the extra LibreOffice conversion step) is deferred to Preview/Download,
+ * so generating a version stays fast and a version that's never opened
+ * never pays that cost.
  */
 export async function generateReport(projectId, user, weekIds) {
   const weeks = await prisma.week.findMany({
@@ -39,7 +44,6 @@ export async function generateReport(projectId, user, weekIds) {
   const label = weekRangeLabel(weeks);
 
   const spec = await buildReportSpec(projectId, resolvedWeekIds, label);
-  const pptxBuffer = await renderReportPptx(spec);
 
   const report = await prisma.generatedReport.create({
     data: {
@@ -50,9 +54,17 @@ export async function generateReport(projectId, user, weekIds) {
       spec,
       facts: spec.facts,
     },
+    select: {
+      id: true,
+      title: true,
+      week_ids: true,
+      facts: true,
+      created_at: true,
+      created_by: { select: { name: true } },
+    },
   });
 
-  return { report, pptxBuffer };
+  return report;
 }
 
 export async function listReports(projectId) {
@@ -78,10 +90,19 @@ export async function getReportSpec(projectId, reportId) {
   return report;
 }
 
-/** Re-renders a past version's .pptx from its frozen spec — never recomputed, so a version always matches exactly what was first generated. */
-export async function downloadReport(projectId, reportId) {
+/**
+ * Re-renders a past version's file from its frozen spec — never
+ * recomputed, so a version always matches exactly what was first
+ * generated. `format` is "pptx" (default) or "pdf", the latter adding a
+ * LibreOffice conversion pass on top of the same .pptx bytes.
+ */
+export async function downloadReport(projectId, reportId, format = "pptx") {
   const report = await getReportSpec(projectId, reportId);
   if (!report) return null;
   const pptxBuffer = await renderReportPptx(report.spec);
-  return { report, pptxBuffer };
+  if (format === "pdf") {
+    const pdfBuffer = await convertPptxToPdf(pptxBuffer);
+    return { report, buffer: pdfBuffer, format: "pdf" };
+  }
+  return { report, buffer: pptxBuffer, format: "pptx" };
 }

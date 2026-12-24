@@ -185,19 +185,18 @@ function downloadBlob(blob, filename) {
 
 export const reportsApi = {
   list: () => api.get("/reports").then((r) => r.data),
-  // POST (not a plain GET like downloadExport) since a future round may
-  // take a chosen week range in the body — blob response either way so
-  // the finished .pptx can be downloaded client-side.
-  generate: async (weekIds, filename) => {
-    const res = await api.post(
-      "/reports/generate",
-      weekIds ? { weekIds } : {},
-      { responseType: "blob" }
-    );
-    downloadBlob(res.data, filename);
-  },
-  download: async (id, filename) => {
-    const res = await api.get(`/reports/${id}/download`, { responseType: "blob" });
-    downloadBlob(res.data, filename);
+  // Returns the new report's metadata (id, title, facts, ...) — it's
+  // deliberately not rendered to a file yet; Preview/Download do that,
+  // format-aware, via fetchFile below.
+  generate: (weekIds) =>
+    api.post("/reports/generate", weekIds ? { weekIds } : {}).then((r) => r.data.report),
+  // Returns the raw blob (format: "pptx" | "pdf") — the caller decides what
+  // to do with it: hand it to downloadBlob to save as a file, or build an
+  // object URL from it to preview inline (e.g. in an <iframe>).
+  fetchFile: (id, format = "pptx") =>
+    api.get(`/reports/${id}/download?format=${format}`, { responseType: "blob" }).then((r) => r.data),
+  download: async (id, format, filename) => {
+    const blob = await reportsApi.fetchFile(id, format);
+    downloadBlob(blob, filename);
   },
 };
