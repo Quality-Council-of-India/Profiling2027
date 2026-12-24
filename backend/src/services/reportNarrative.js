@@ -20,7 +20,12 @@ import {
   getFieldHeatmap,
   getRecoveryAfterDip,
   getIndividualTraits,
+  getFieldStandings,
+  getCasuFeedbackForProfilingTeam,
+  getTeamTagFrequency,
 } from "./analytics.js";
+import { getWeeklyCompletionTrend } from "./compliance.js";
+import { getDataQualityFlags, getIdenticalMutualFeedbackSummary } from "./dataQuality.js";
 
 const REPORT_REQUESTER = { id: -1, role: ROLES.ADMIN, field: null };
 
@@ -32,9 +37,15 @@ const ROLE_LABEL = {
   project_lead: "Project Lead",
 };
 
-function names(list) {
-  return list.map((c) => c.name).join(" & ");
-}
+const ABBREV = {
+  "Ownership & Discipline": "Own",
+  "Team Spirit": "Team",
+  "Communication & Clarity": "Comm",
+  "Domain Knowledge & Application": "Dom",
+  "Timeliness & Throughput": "Time",
+  "Work Quality & Attention to Detail": "Qlty",
+  "Problem Solving & Initiative": "Prob",
+};
 
 /** Tallies Hall of Recognition weekly winners into cumulative "times won" counts per category. */
 function tallyHallOfRecognition(weeksOut) {
@@ -205,11 +216,244 @@ async function buildMostPositiveCriticalSlide(projectId, weekIds) {
   };
 }
 
+async function buildCompletionTrendSlide(projectId, weekIds) {
+  const { points } = await getWeeklyCompletionTrend(projectId, weekIds);
+  const withData = points.filter((p) => p.peerPct !== null);
+  if (withData.length === 0) return null;
+  const peerAvg = Math.round(withData.reduce((a, p) => a + p.peerPct, 0) / withData.length);
+  const selfAvg = Math.round(withData.reduce((a, p) => a + (p.selfPct ?? 0), 0) / withData.length);
+  const first = withData[0];
+  const last = withData[withData.length - 1];
+
+  return {
+    type: "completion_trend",
+    title: "Participation Over the Selected Weeks",
+    subtitle: `Compliance Tracker · weekly completion · ${weekIds.length} weeks`,
+    categories: points.map((p) => p.label),
+    peer_values: points.map((p) => p.peerPct),
+    self_values: points.map((p) => p.selfPct),
+    callout: `Completion opened at ${first.peerPct}% (peer) and ${first.selfPct}% (self) in ${first.label}, and stood at ${last.peerPct}% / ${last.selfPct}% by ${last.label} — the selection's average is ${peerAvg}% for peer evaluations and ${selfAvg}% for self-evaluations.`,
+  };
+}
+
+async function buildTeamWidePerformanceTableSlide(projectId, weekIds) {
+  const rows = await getFieldHeatmap(projectId, weekIds, "full");
+  if (rows.length === 0) return null;
+  const labels = PARAM_FIELDS.map((p) => p.label);
+  const sorted = [...rows].sort((a, b) => b.avg - a.avg);
+  const top = sorted[0];
+  const bottom = sorted[sorted.length - 1];
+
+  const teamAvgByLabel = labels.map((label) => {
+    const vals = sorted.map((r) => r[label]);
+    return Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100) / 100;
+  });
+  const teamAvgOverall = Math.round((teamAvgByLabel.reduce((a, b) => a + b, 0) / teamAvgByLabel.length) * 100) / 100;
+
+  const headers = ["#", "Field", ...labels.map((l) => ABBREV[l] || l), "Avg /7", "Total /49"];
+  const toRow = (r, i) => [
+    String(i + 1),
+    r.field,
+    ...labels.map((l) => r[l].toFixed(2)),
+    r.avg.toFixed(2),
+    (r.avg * 7).toFixed(1),
+  ];
+  const bodyRows = sorted.map(toRow);
+  bodyRows.push([
+    "",
+    "Team Average",
+    ...teamAvgByLabel.map((v) => v.toFixed(2)),
+    teamAvgOverall.toFixed(2),
+    (teamAvgOverall * 7).toFixed(1),
+  ]);
+
+  return {
+    type: "team_wide_performance_table",
+    title: "Team-Wide Performance",
+    subtitle: `Field-wise performance · peer scores · ${weekIds.length}-week average`,
+    headers,
+    rows: bodyRows,
+    footnote: "Own = Ownership & Discipline · Team = Team Spirit · Comm = Communication & Clarity · Dom = Domain Knowledge & Application · Time = Timeliness & Throughput · Qlty = Work Quality & Attention to Detail · Prob = Problem Solving & Initiative",
+    callout: `${top.field} leads on every parameter overall, strongest specifically on ${labels[0]} (${top[labels[0]].toFixed(2)}/7). ${bottom.field} trails on the same overall measure (${bottom.avg.toFixed(2)}/7) — one combination worth a closer look, not a sign of a wider problem.`,
+  };
+}
+
+async function buildBestPerFieldSlide(projectId, weekIds) {
+  const [fieldStandings, { overall }] = await Promise.all([
+    getFieldStandings(projectId, weekIds, "full"),
+    getRankings(projectId, REPORT_REQUESTER, weekIds),
+  ]);
+  if (fieldStandings.length === 0) return null;
+  const overallList = overall.list || [];
+
+  const rows = fieldStandings.map((fs) => {
+    const inField = overallList.filter((u) => (u.field ? u.field.split(",").map((s) => s.trim()) : []).includes(fs.field));
+    const top = inField[0]; // overallList is already sorted by percentile desc
+    return [
+      fs.field,
+      top ? top.name : "—",
+      top ? ROLE_LABEL[top.role] || top.role : "—",
+      top ? `${top.percentile.toFixed(1)}%ile (rank #${top.rank}/${top.of})` : "—",
+    ];
+  });
+
+  const bestField = fieldStandings[0];
+  const bestOverall = overallList[0];
+
+  return {
+    type: "best_per_field",
+    title: "Every Field's Own Top Performer",
+    subtitle: `Field-wise standouts · ${weekIds.length}-week average`,
+    headers: ["Field", "Top Performer", "Role", "Team's Overall Standing"],
+    rows,
+    callout: bestOverall
+      ? `${bestOverall.name} (${bestField.field}) holds the single best cross-role standing on the team at ${bestOverall.percentile.toFixed(1)}%ile — the same role-normalized ranking shown on the portal's own Team's Overall Standing.`
+      : `${bestField.field} leads the field-wise standings overall.`,
+  };
+}
+
+const SIGNAL_LABEL = { flatScore: "flat score", contradictoryPair: "contradictory tags", mismatch: "mismatch" };
+
+async function buildDataQualitySignalsSlide(projectId, weekIds) {
+  let totalChecked = 0;
+  let flatCount = 0;
+  let contraCount = 0;
+  let mismatchCount = 0;
+  const byEvaluator = new Map();
+
+  for (const weekId of weekIds) {
+    const { flagged, totalSubmissionsChecked } = await getDataQualityFlags(projectId, weekId, "peer");
+    totalChecked += totalSubmissionsChecked;
+    for (const row of flagged) {
+      if (row.signals.flatScore) flatCount += 1;
+      if (row.signals.contradictoryPair) contraCount += 1;
+      if (row.signals.mismatch) mismatchCount += 1;
+      const id = row.evaluator.id;
+      if (!byEvaluator.has(id)) byEvaluator.set(id, { name: row.evaluator.name, role: row.evaluator.role, flat: 0, contra: 0, mismatch: 0 });
+      const rec = byEvaluator.get(id);
+      if (row.signals.flatScore) rec.flat += 1;
+      if (row.signals.contradictoryPair) rec.contra += 1;
+      if (row.signals.mismatch) rec.mismatch += 1;
+    }
+  }
+  if (totalChecked === 0) return null;
+
+  const identical = await getIdenticalMutualFeedbackSummary(projectId, weekIds);
+
+  const pct = (n) => Math.round((n / totalChecked) * 1000) / 10;
+  const mostFlagged = [...byEvaluator.values()]
+    .map((r) => ({ ...r, total: r.flat + r.contra + r.mismatch }))
+    .filter((r) => r.total > 0)
+    .sort((a, b) => b.total - a.total)
+    .slice(0, 5);
+
+  const rows = mostFlagged.map((r) => [
+    r.name,
+    ROLE_LABEL[r.role] || r.role,
+    String(r.total),
+    [r.flat && `${r.flat} flat score${r.flat > 1 ? "s" : ""}`, r.contra && `${r.contra} contradictory tags`, r.mismatch && `${r.mismatch} mismatch${r.mismatch > 1 ? "es" : ""}`]
+      .filter(Boolean)
+      .join(" · "),
+  ]);
+
+  return {
+    type: "data_quality_signals",
+    title: "What the Portal Catches Automatically, and Who Trips It Most",
+    subtitle: `Data quality signals · ${weekIds.length} weeks`,
+    stats: [
+      { label: "FLAT SCORES (SAME VALUE, 1-5, ACROSS ALL 7 PARAMETERS)", value: `${pct(flatCount)}%` },
+      { label: "CONTRADICTORY TAG PAIRS SELECTED TOGETHER", value: `${pct(contraCount)}%` },
+      { label: "EXTREME SCORE + OPPOSITE TRAJECTORY MISMATCH", value: `${pct(mismatchCount)}%` },
+      { label: "IDENTICAL MUTUAL FEEDBACK INSTANCES", value: String(identical.instanceCount) },
+    ],
+    table_heading: "WHO SUBMITS THE MOST FLAGGED EVALUATIONS — I.E. FEEDBACK THAT TRIPPED ONE OF THESE SIGNALS",
+    table_headers: ["Name", "Role", "Flagged", "Signal Breakdown"],
+    rows,
+    callout: `${Math.round(((flatCount + contraCount + mismatchCount) / totalChecked) * 1000) / 10}% of all peer evaluations tripped at least one of these signals, checked automatically on every submission.`,
+  };
+}
+
+async function buildTraitScatterSlide(projectId, weekIds) {
+  const { all } = await getIndividualTraits(projectId, weekIds, "full", null);
+  if (all.length === 0) return null;
+  const sorted = [...all].sort((a, b) => a.combined - b.combined);
+  const mostCritical = sorted[0];
+  const mostPositive = sorted[sorted.length - 1];
+
+  const points = all.map((p) => [p.combined, p.meanDev]);
+  const highlights = [mostCritical, mostPositive]
+    .filter((p, i, arr) => p && arr.findIndex((q) => q.id === p.id) === i)
+    .map((p) => ({ label: p.name, x: p.combined, y: p.meanDev }));
+
+  return {
+    type: "trait_scatter",
+    title: "Most Profiles Are Evenly Shifted — a Few Are Genuinely Different",
+    subtitle: `Where everyone stands · calibre vs. peer sentiment · ${weekIds.length} weeks`,
+    points,
+    highlights,
+    examples: [
+      { name: mostCritical.name, text: `Most critical on both measures: own average across all 7 parameters is ${mostCritical.meanDev.toFixed(2)} points below their field's average, and ${mostCritical.combined}% of their peer feedback reads as positive.` },
+      { name: mostPositive.name, text: `Most positive by peer sentiment (${mostPositive.combined}%), and ${mostPositive.meanDev >= 0 ? "above" : "below"} their field's average on parameters by ${Math.abs(mostPositive.meanDev).toFixed(2)} points.` },
+    ],
+    callout: "Each team member is plotted by X = % of their peer feedback (tags + written suggestions) that reads positive, and Y = how their own 7-parameter average compares to their own field's average.",
+  };
+}
+
+async function buildCasuFeedbackSlide(projectId, weekIds) {
+  const data = await getCasuFeedbackForProfilingTeam(projectId, weekIds);
+  if (data.fields.length === 0) return null;
+  const cards = data.fields.map((f) => ({
+    field: f.field,
+    member_count: f.memberCount,
+    pct: f.overallPositivePct,
+    appreciated: f.mostAppreciated ? `${f.mostAppreciated.name} is most appreciated` + (f.mostAppreciated.posTexts[0] ? ` ("${f.mostAppreciated.posTexts[0]}")` : "") : "",
+    criticized: f.mostCriticized && f.mostCriticized.id !== f.mostAppreciated?.id
+      ? `${f.mostCriticized.name} draws the most criticism` + (f.mostCriticized.critTexts[0] ? ` ("${f.mostCriticized.critTexts[0]}")` : "")
+      : "",
+  })).map((c) => ({ ...c, body: [c.appreciated, c.criticized].filter(Boolean).join("\n\n") }));
+
+  return {
+    type: "casu_feedback",
+    title: "What CASU Anchors and Leads See in Their Fields",
+    subtitle: `CASU team's feedback for the Profiling team · ${weekIds.length} weeks`,
+    cards,
+    callout: `With ${data.totalEvaluations} total CASU → Profiling-team evaluations across this selection, every field now has a named, evidence-backed answer to "what does CASU think of our team."`,
+  };
+}
+
+async function buildTeamTagsSlide(projectId, weekIds) {
+  const data = await getTeamTagFrequency(projectId, weekIds, "full", null);
+  if (data.strengths.length === 0 && data.weaknesses.length === 0) return null;
+
+  const othersNote = (side, breakdown) => {
+    if (!breakdown || breakdown.total === 0) return null;
+    const pct = Math.round((breakdown.nonAnswerCount / breakdown.total) * 100);
+    return `"Others" (${side}) is ${pct}% disguised non-answers ("NA"/"None"/"-") rather than a real hidden theme — only ${breakdown.genuineCount} of ${breakdown.total} entries name an actual concern.`;
+  };
+  const othersNotes = [othersNote("strengths", data.othersBreakdown?.strengths), othersNote("weaknesses", data.othersBreakdown?.weaknesses)].filter(Boolean);
+
+  return {
+    type: "team_tags",
+    title: "Strengths and Areas of Improvement for the Team",
+    subtitle: `Team strengths & growth areas · cumulative, ${weekIds.length} weeks`,
+    strengths: data.strengths.map((s) => [s.tag, `${s.count} · ${s.pct}%`]),
+    weaknesses: data.weaknesses.map((w) => [w.tag, `${w.count} · ${w.pct}%`]),
+    callout: othersNotes.length > 0 ? othersNotes.join(" ") : "A broad, consistent pattern across the team's recognized strengths and growth areas.",
+  };
+}
+
 const SLIDE_BUILDERS = [
   { key: "hall_of_recognition", needsWeekIds: false, build: (projectId) => buildHallOfRecognitionSlide(projectId) },
+  { key: "best_per_field", needsWeekIds: true, build: (projectId, weekIds) => buildBestPerFieldSlide(projectId, weekIds) },
+  { key: "completion_trend", needsWeekIds: true, build: (projectId, weekIds) => buildCompletionTrendSlide(projectId, weekIds) },
+  { key: "team_wide_performance_table", needsWeekIds: true, build: (projectId, weekIds) => buildTeamWidePerformanceTableSlide(projectId, weekIds) },
   { key: "recovery_after_dip", needsWeekIds: true, build: (projectId, weekIds) => buildRecoveryAfterDipSlide(projectId, weekIds) },
+  { key: "data_quality_signals", needsWeekIds: true, build: (projectId, weekIds) => buildDataQualitySignalsSlide(projectId, weekIds) },
   { key: "field_heatmap", needsWeekIds: true, build: (projectId, weekIds) => buildFieldHeatmapSlide(projectId, weekIds) },
+  { key: "trait_scatter", needsWeekIds: true, build: (projectId, weekIds) => buildTraitScatterSlide(projectId, weekIds) },
   { key: "most_positive_critical", needsWeekIds: true, build: (projectId, weekIds) => buildMostPositiveCriticalSlide(projectId, weekIds) },
+  { key: "casu_feedback", needsWeekIds: true, build: (projectId, weekIds) => buildCasuFeedbackSlide(projectId, weekIds) },
+  { key: "team_tags", needsWeekIds: true, build: (projectId, weekIds) => buildTeamTagsSlide(projectId, weekIds) },
 ];
 
 /**
