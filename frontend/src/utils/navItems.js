@@ -10,6 +10,7 @@ import {
   AdminIcon,
   MailIcon,
   FlagIcon,
+  ReportIcon,
 } from "../components/icons.jsx";
 
 /** Single source of truth for the sidebar's nav list, shared with the
@@ -113,6 +114,13 @@ export function getNavItems(user, visibility = {}) {
       // see access.js canViewDataQuality on the API side.
       show: isAdmin || (isLead && user.can_view_data_quality),
       tourText: "Evaluations with signs of being low-effort or self-contradictory, flagged for a quick review.",
+    },
+    {
+      to: "/reports/generate",
+      label: "Generate Report",
+      Icon: ReportIcon,
+      show: isAdmin,
+      tourText: "Auto-generate a PowerPoint deck from the latest data, with a history of every version you've made.",
     },
   ];
 }

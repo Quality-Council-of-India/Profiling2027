@@ -159,3 +159,12 @@ export function FlagIcon(props) {
     </svg>
   );
 }
+
+export function ReportIcon(props) {
+  return (
+    <svg viewBox="0 0 20 20" width="18" height="18" {...base} {...props}>
+      <rect x="3" y="2.5" width="14" height="15" rx="1.2" />
+      <path d="M6.5 7h7M6.5 10h7M6.5 13h4.5" />
+    </svg>
+  );
+}

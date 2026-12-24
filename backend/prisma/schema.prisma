@@ -122,6 +122,7 @@ model Project {
   tickets                Ticket[]
   notifications          Notification[]
   email_broadcasts       EmailBroadcast[]
+  generated_reports      GeneratedReport[]
 
   @@map("projects")
 }
@@ -198,6 +199,7 @@ model User {
   notifications               Notification[]
   emailBroadcastsSent         EmailBroadcast[]
   recognitionCelebrations     RecognitionCelebration[]
+  generatedReports            GeneratedReport[]
 
   @@index([project_id])
   @@map("users")
@@ -373,6 +375,30 @@ model Ticket {
   @@index([project_id, status])
   @@index([user_id])
   @@map("tickets")
+}
+
+// One row per "Generate Report" run on the Generate Report tab. `spec` is
+// the full frozen slide spec sent to the Python renderer — stored so a past
+// version can be re-downloaded exactly as first generated, immune to any
+// later data correction. `facts` is a small subset of it (headline
+// selections only: who's most critical, which field leads, etc.) kept
+// separately so the version-history list and diff summary don't need to
+// deserialize the whole spec just to render a one-line comparison.
+model GeneratedReport {
+  id            Int      @id @default(autoincrement())
+  project_id    Int
+  created_by_id Int
+  title         String   @db.VarChar(200)
+  week_ids      Int[]
+  spec          Json
+  facts         Json
+  created_at    DateTime @default(now())
+
+  project    Project @relation(fields: [project_id], references: [id], onDelete: Cascade)
+  created_by User    @relation(fields: [created_by_id], references: [id], onDelete: Cascade)
+
+  @@index([project_id, created_at])
+  @@map("generated_reports")
 }
 
 // Bell-icon notifications — Admin gets one per new ticket, everyone gets one

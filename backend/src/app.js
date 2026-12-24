@@ -14,6 +14,7 @@ import analyticsRoutes from "./routes/analytics.routes.js";
 import exportRoutes from "./routes/export.routes.js";
 import adminRoutes from "./routes/admin.routes.js";
 import ticketsRoutes from "./routes/tickets.routes.js";
+import reportsRoutes from "./routes/reports.routes.js";
 import notificationsRoutes from "./routes/notifications.routes.js";
 import dataQualityRoutes from "./routes/dataQuality.routes.js";
 import { notFoundHandler, errorHandler } from "./middleware/errorHandler.js";
@@ -79,6 +80,7 @@ app.use("/api/analytics", analyticsRoutes);
 app.use("/api/export", exportRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/tickets", ticketsRoutes);
+app.use("/api/reports", reportsRoutes);
 app.use("/api/notifications", notificationsRoutes);
 app.use("/api/data-quality", dataQualityRoutes);
 

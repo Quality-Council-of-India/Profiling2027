@@ -8,3 +8,4 @@ dist/
 
 # Local Postgres artifacts if ever created inside the repo
 *.pgdata/
+__pycache__/
