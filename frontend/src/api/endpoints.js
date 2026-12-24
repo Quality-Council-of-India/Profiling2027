@@ -171,3 +171,33 @@ export async function downloadExport(path, filename) {
   link.remove();
   URL.revokeObjectURL(url);
 }
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+export const reportsApi = {
+  list: () => api.get("/reports").then((r) => r.data),
+  // POST (not a plain GET like downloadExport) since a future round may
+  // take a chosen week range in the body — blob response either way so
+  // the finished .pptx can be downloaded client-side.
+  generate: async (weekIds, filename) => {
+    const res = await api.post(
+      "/reports/generate",
+      weekIds ? { weekIds } : {},
+      { responseType: "blob" }
+    );
+    downloadBlob(res.data, filename);
+  },
+  download: async (id, filename) => {
+    const res = await api.get(`/reports/${id}/download`, { responseType: "blob" });
+    downloadBlob(res.data, filename);
+  },
+};

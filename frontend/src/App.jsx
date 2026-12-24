@@ -15,6 +15,7 @@ import AdminGrievancesPage from "./pages/AdminGrievancesPage.jsx";
 import AdminBroadcastPage from "./pages/AdminBroadcastPage.jsx";
 import AdminPage from "./pages/AdminPage.jsx";
 import DataQualityPage from "./pages/DataQualityPage.jsx";
+import GenerateReportPage from "./pages/GenerateReportPage.jsx";
 
 export default function App() {
   return (
@@ -91,6 +92,14 @@ export default function App() {
             // since it depends on a per-user flag, not just role.
             <ProtectedRoute roles={["admin", "casu_lead", "project_lead"]}>
               <DataQualityPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/reports/generate"
+          element={
+            <ProtectedRoute roles={["admin"]}>
+              <GenerateReportPage />
             </ProtectedRoute>
           }
         />
