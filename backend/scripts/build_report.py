@@ -25,12 +25,13 @@ import io
 from pptx import Presentation
 from pptx.util import Emu, Pt
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+from pptx.enum.shapes import MSO_SHAPE
 from pptx.oxml.ns import qn
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from report_helpers import (
     new_slide, set_title, subtitle, add_text, rect, callout, stat_card,
-    add_table, line_chart, heatmap, scatter_chart,
+    add_table, line_chart, heatmap, scatter_chart, grouped_bar_chart,
     NAVY, GRAY_TEXT, BODY_BLACK, WHITE, GREEN_LINE, RED, ORANGE,
     MARGIN_L, CONTENT_W, TITLE_FONT, BODY_FONT,
 )
@@ -273,6 +274,109 @@ def render_team_tags(prs, entry):
     return s
 
 
+def render_team_performance_trend(prs, entry):
+    s = new_slide(prs, 0)
+    set_title(s, entry["title"])
+    subtitle(s, entry["subtitle"])
+    line_chart(s, MARGIN_L, Emu(1650000), Emu(7600000), Emu(3400000), entry["categories"],
+               {"Total Peer Score": entry["values"]}, colors=[NAVY], data_labels=True, label_size=7)
+    stat_x = MARGIN_L + Emu(7850000)
+    stat_y = Emu(1700000)
+    stat_w = CONTENT_W - Emu(7850000)
+    for pa in entry["period_averages"]:
+        stat_card(s, stat_x, stat_y, stat_w, Emu(950000), f"{pa['value']:.1f}", pa["label"])
+        stat_y += Emu(1050000)
+    callout(s, "WHAT THIS TELLS US", entry["callout"], top=Emu(5300000), height=Emu(900000))
+    return s
+
+
+def render_self_vs_peer_sapa(prs, entry):
+    s = new_slide(prs, 0)
+    set_title(s, entry["title"])
+    subtitle(s, entry["subtitle"])
+    grouped_bar_chart(s, MARGIN_L, Emu(1500000), CONTENT_W, Emu(1750000), entry["param_labels"],
+                       {"Self": entry["self_values"], "Peer": entry["peer_values"]},
+                       colors=[ORANGE, NAVY], label_size=7.5)
+    add_text(s, "SAPA FACTOR BY ROLE · CALIBRATION SCALE", MARGIN_L, Emu(3400000), CONTENT_W, Emu(230000),
+             size=11, color=NAVY, bold=True, font=TITLE_FONT)
+    scale_left = MARGIN_L + Emu(300000)
+    scale_w = CONTENT_W - Emu(600000)
+    scale_y = Emu(4050000)
+    rect(s, scale_left, scale_y, Emu(int(scale_w * 0.25)), Emu(50000), fill=RED)
+    rect(s, scale_left + Emu(int(scale_w * 0.25)), scale_y, Emu(int(scale_w * 0.5)), Emu(50000), fill=GREEN_LINE)
+    rect(s, scale_left + Emu(int(scale_w * 0.75)), scale_y, Emu(int(scale_w * 0.25)), Emu(50000), fill=ORANGE)
+    for label, color, frac_left, frac_w in [
+        ("UNDER-RATER", RED, 0, 0.25), ("ALIGNED", GREEN_LINE, 0.25, 0.5), ("OVER-RATER", ORANGE, 0.75, 0.25)
+    ]:
+        add_text(s, label, scale_left + Emu(int(scale_w * frac_left)), scale_y - Emu(260000),
+                  Emu(int(scale_w * frac_w)), Emu(220000), size=9, color=color, bold=True, align=PP_ALIGN.CENTER)
+    roles = sorted(entry["sapa_roles"], key=lambda r: r["value"])
+    # Greedy anti-collision: walk roles left to right, place each label on the
+    # first vertical track whose last-placed label is far enough away — a
+    # fixed odd/even alternation isn't enough when 3+ roles cluster within a
+    # few hundredths of each other (common on this scale), since two of them
+    # can still land on the same track and merge into unreadable text.
+    TRACK_H = Emu(340000)
+    MIN_GAP = Emu(950000)
+    track_last_x = []
+    label_top_of = {}
+    for i, r in enumerate(roles):
+        frac = max(0.0, min(1.0, (r["value"] - 0.80) / 0.40))
+        x = scale_left + Emu(int(scale_w * frac)) - Emu(45000)
+        rect(s, x, scale_y - Emu(40000), Emu(90000), Emu(130000), fill=NAVY, shape=MSO_SHAPE.OVAL)
+        track = next((t for t, last_x in enumerate(track_last_x) if (x - last_x) >= MIN_GAP), len(track_last_x))
+        if track == len(track_last_x):
+            track_last_x.append(x)
+        else:
+            track_last_x[track] = x
+        label_top_of[i] = scale_y + Emu(110000) + TRACK_H * track
+        add_text(s, f"{r['label']}\n{r['value']}", x - Emu(500000), label_top_of[i], Emu(1180000), TRACK_H,
+                  size=8.5, color=NAVY, bold=True, align=PP_ALIGN.CENTER)
+    tracks_used = max(1, len(track_last_x))
+    ticks_y = scale_y + Emu(110000) + TRACK_H * tracks_used + Emu(60000)
+    for tick in (0.80, 0.90, 1.00, 1.10, 1.20):
+        frac = (tick - 0.80) / 0.40
+        x = scale_left + Emu(int(scale_w * frac))
+        add_text(s, f"{tick:.2f}", x - Emu(250000), ticks_y, Emu(500000), Emu(210000),
+                  size=8, color=GRAY_TEXT, align=PP_ALIGN.CENTER)
+    callout(s, "WHAT THIS TELLS US", entry["callout"], top=ticks_y + Emu(280000), height=Emu(650000))
+    return s
+
+
+def render_self_vs_peer_trend(prs, entry):
+    s = new_slide(prs, 0)
+    set_title(s, entry["title"])
+    subtitle(s, entry["subtitle"])
+    line_chart(s, MARGIN_L, Emu(1750000), CONTENT_W, Emu(3300000), entry["categories"],
+               {"Self": entry["self_values"], "Peer": entry["peer_values"]},
+               colors=[ORANGE, NAVY], data_labels=True, label_size=7)
+    callout(s, "WHAT THIS TELLS US", entry["callout"], top=Emu(5300000), height=Emu(900000))
+    return s
+
+
+def render_field_traits_prose(prs, entry):
+    s = new_slide(prs, 0)
+    set_title(s, entry["title"])
+    subtitle(s, entry["subtitle"])
+    cards = entry["cards"]
+    n_cols = 3
+    gap = Emu(150000)
+    card_w = int((CONTENT_W - gap * (n_cols - 1)) / n_cols)
+    card_h = Emu(1550000)
+    top0 = Emu(1650000)
+    for i, c in enumerate(cards[:9]):
+        row, col = divmod(i, n_cols)
+        left = MARGIN_L + (card_w + gap) * col
+        top = top0 + (card_h + Emu(100000)) * row
+        rect(s, left, top, card_w, card_h, fill=WHITE, line=NAVY, line_w=Pt(0.75))
+        add_text(s, f"{c['field']} ({c['member_count']} members)", left + Emu(100000), top + Emu(80000),
+                  card_w - Emu(200000), Emu(300000), size=9.5, color=NAVY, bold=True)
+        add_text(s, c.get("text", ""), left + Emu(100000), top + Emu(380000), card_w - Emu(200000), card_h - Emu(420000),
+                  size=8, color=BODY_BLACK)
+    callout(s, "WHAT THIS TELLS US", entry["callout"], top=Emu(5650000), height=Emu(850000))
+    return s
+
+
 RENDERERS = {
     "hall_of_recognition": render_hall_of_recognition,
     "recovery_after_dip": render_recovery_after_dip,
@@ -285,6 +389,10 @@ RENDERERS = {
     "trait_scatter": render_trait_scatter,
     "casu_feedback": render_casu_feedback,
     "team_tags": render_team_tags,
+    "team_performance_trend": render_team_performance_trend,
+    "self_vs_peer_sapa": render_self_vs_peer_sapa,
+    "self_vs_peer_trend": render_self_vs_peer_trend,
+    "field_traits_prose": render_field_traits_prose,
 }
 
 
