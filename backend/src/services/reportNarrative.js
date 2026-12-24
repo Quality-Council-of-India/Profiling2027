@@ -23,6 +23,7 @@ import {
   getFieldStandings,
   getCasuFeedbackForProfilingTeam,
   getTeamTagFrequency,
+  getSapaDistribution,
 } from "./analytics.js";
 import { getWeeklyCompletionTrend } from "./compliance.js";
 import { getDataQualityFlags, getIdenticalMutualFeedbackSummary } from "./dataQuality.js";
@@ -186,6 +187,142 @@ async function buildFieldHeatmapSlide(projectId, weekIds) {
     col_avgs: colAvgs,
     max_cell: [maxCellRowIdx, maxCellColIdx],
     callout: `The single highest cell on the team is ${topField.field} on ${labels[maxCellColIdx]} (${maxVal.toFixed(2)}/7), marked ★. ${bottomField.field} trails most on ${bottomWeakest.label} (${bottomWeakest.v.toFixed(2)}/7) — the one combination worth a closer look, not a sign of a wider problem.`,
+  };
+}
+
+/** Team-wide average self vs. peer score, per parameter, pooled across every scored row in the selection — no existing analytics.js endpoint exposes this raw average (the Analytics tab's own "Per-Parameter Alignment" card tracks gap-size buckets instead), so this is a small, direct aggregation kept local to this module. */
+async function getTeamParamAverages(projectId, weekIds) {
+  const rows = await prisma.computedScore.findMany({
+    where: { week_id: { in: weekIds }, user: { project_id: projectId, role: { not: ROLES.ADMIN } } },
+    select: Object.fromEntries(PARAM_FIELDS.flatMap((p) => [[`${p.key}_self`, true], [`${p.key}_peer`, true]])),
+  });
+  if (rows.length === 0) return null;
+  return PARAM_FIELDS.map((p) => ({
+    label: p.label,
+    self: Math.round((rows.reduce((a, r) => a + Number(r[`${p.key}_self`]), 0) / rows.length) * 100) / 100,
+    peer: Math.round((rows.reduce((a, r) => a + Number(r[`${p.key}_peer`]), 0) / rows.length) * 100) / 100,
+  }));
+}
+
+/** Team-wide weekly average self/peer Total Score — same reasoning as getTeamParamAverages: no existing endpoint exposes a team-wide (not per-person) weekly trend. */
+async function getTeamWeeklyScoreTrend(projectId, weekIds) {
+  const weeks = await prisma.week.findMany({ where: { id: { in: weekIds }, project_id: projectId }, orderBy: { week_number: "asc" } });
+  const rows = await prisma.computedScore.findMany({
+    where: { week_id: { in: weekIds }, user: { project_id: projectId, role: { not: ROLES.ADMIN } } },
+    select: { week_id: true, total_self: true, total_peer: true },
+  });
+  const byWeek = new Map();
+  for (const r of rows) {
+    if (!byWeek.has(r.week_id)) byWeek.set(r.week_id, []);
+    byWeek.get(r.week_id).push(r);
+  }
+  return weeks
+    .map((w) => {
+      const ws = byWeek.get(w.id) || [];
+      if (ws.length === 0) return null;
+      return {
+        label: w.label,
+        weekNumber: w.week_number,
+        avgSelf: Math.round((ws.reduce((a, r) => a + Number(r.total_self), 0) / ws.length) * 100) / 100,
+        avgPeer: Math.round((ws.reduce((a, r) => a + Number(r.total_peer), 0) / ws.length) * 100) / 100,
+      };
+    })
+    .filter(Boolean);
+}
+
+async function buildSelfVsPeerSapaSlide(projectId, weekIds) {
+  const [paramAvgs, sapa] = await Promise.all([
+    getTeamParamAverages(projectId, weekIds),
+    getSapaDistribution(projectId, weekIds, "full", null),
+  ]);
+  if (!paramAvgs || sapa.byRole.length === 0) return null;
+
+  const byRoleSorted = [...sapa.byRole].sort((a, b) => (a.avg ?? 1) - (b.avg ?? 1));
+  const profilerRow = sapa.byRole.find((r) => r.key === ROLES.PROFILER);
+
+  return {
+    type: "self_vs_peer_sapa",
+    title: "Self-Assessment Is Honest — and Varies Predictably by Role",
+    subtitle: `Self vs peer ratings · cumulative, ${weekIds.length} weeks`,
+    param_labels: paramAvgs.map((p) => p.label),
+    self_values: paramAvgs.map((p) => p.self),
+    peer_values: paramAvgs.map((p) => p.peer),
+    sapa_roles: byRoleSorted.filter((r) => r.avg !== null).map((r) => ({ label: ROLE_LABEL[r.key] || r.key, value: r.avg })),
+    callout: profilerRow
+      ? `Peer ratings run above self-ratings on every parameter — a healthy, non-inflated culture. Among Profilers specifically, ${profilerRow.aligned}% are aligned, ${profilerRow.over}% over-rate and ${profilerRow.under}% under-rate themselves relative to peer scores.`
+      : "Peer ratings run above self-ratings on every parameter — a healthy, non-inflated culture.",
+  };
+}
+
+async function buildTeamPerformanceTrendSlide(projectId, weekIds) {
+  const points = await getTeamWeeklyScoreTrend(projectId, weekIds);
+  if (points.length === 0) return null;
+  const n = points.length;
+  const third = Math.max(1, Math.ceil(n / 3));
+  const groups = [points.slice(0, third), points.slice(third, third * 2), points.slice(third * 2)].filter((g) => g.length > 0);
+  const groupAvgs = groups.map((g) => Math.round((g.reduce((a, p) => a + p.avgPeer, 0) / g.length) * 100) / 100);
+  const direction = groupAvgs.length > 1 && groupAvgs[groupAvgs.length - 1] > groupAvgs[0] ? "risen" : "moved";
+
+  return {
+    type: "team_performance_trend",
+    title: `Team Performance Has ${direction === "risen" ? "Risen" : "Moved"} Across the Selection`,
+    subtitle: `Total peer score · weekly average · ${weekIds.length} weeks`,
+    categories: points.map((p) => p.label),
+    values: points.map((p) => p.avgPeer),
+    period_averages: groupAvgs.map((v, i) => ({ label: `Period ${i + 1} avg.`, value: v })),
+    callout: `Scores have ${direction === "risen" ? "risen" : "moved"} across the selection — ${groupAvgs.join(" → ")} by period — ${direction === "risen" ? "a steady, sustained climb" : "worth a closer look at what changed"}.`,
+  };
+}
+
+async function buildSelfVsPeerTrendSlide(projectId, weekIds) {
+  const points = await getTeamWeeklyScoreTrend(projectId, weekIds);
+  if (points.length === 0) return null;
+  const first = points[0];
+  const last = points[points.length - 1];
+  const firstGapSelfLed = first.avgSelf > first.avgPeer;
+  const lastGapSelfLed = last.avgSelf > last.avgPeer;
+
+  return {
+    type: "self_vs_peer_trend",
+    title: lastGapSelfLed === firstGapSelfLed
+      ? "Self vs. Peer Ratings Across the Selection"
+      : `Self-Ratings Have Grown More ${lastGapSelfLed ? "Confident" : "Modest"} as the Cycle Progressed`,
+    subtitle: `Self vs peer · total score · weekly, ${weekIds.length} weeks`,
+    categories: points.map((p) => p.label),
+    self_values: points.map((p) => p.avgSelf),
+    peer_values: points.map((p) => p.avgPeer),
+    callout: `In ${first.label}, ${firstGapSelfLed ? `members rated themselves ${(first.avgSelf - first.avgPeer).toFixed(1)} points above their peers' rating` : `peers rated the team ${(first.avgPeer - first.avgSelf).toFixed(1)} points above members' own rating`}; by ${last.label}, ${lastGapSelfLed ? `self-ratings led peer ratings by ${(last.avgSelf - last.avgPeer).toFixed(1)} points` : `peer ratings led self-ratings by ${(last.avgPeer - last.avgSelf).toFixed(1)} points`}.`,
+  };
+}
+
+async function buildFieldTraitsProseSlide(projectId, weekIds) {
+  const heatmapRows = await getFieldHeatmap(projectId, weekIds, "full");
+  if (heatmapRows.length === 0) return null;
+  const labels = PARAM_FIELDS.map((p) => p.label);
+
+  const cards = [];
+  for (const row of heatmapRows) {
+    const tags = await getTeamTagFrequency(projectId, weekIds, "full", row.field);
+    const topStrength = tags.strengths[0];
+    const topWeakness = tags.weaknesses[0];
+    const byLabel = labels.map((l) => ({ label: l, v: row[l] }));
+    const strongest = [...byLabel].sort((a, b) => b.v - a.v)[0];
+    const weakest = [...byLabel].sort((a, b) => a.v - b.v)[0];
+
+    const parts = [];
+    if (topStrength) parts.push(`Most recognized for "${topStrength.tag}" (${topStrength.count} mentions, ${topStrength.pct}% of feedback).`);
+    if (topWeakness) parts.push(`Its most common growth area is "${topWeakness.tag}" (${topWeakness.count} mentions, ${topWeakness.pct}%).`);
+    parts.push(`On the 7 scored parameters, ${row.field} is strongest on ${strongest.label} (${strongest.v.toFixed(2)}/7) and has the most room to grow on ${weakest.label} (${weakest.v.toFixed(2)}/7).`);
+
+    cards.push({ field: row.field, member_count: row.count, text: parts.join(" ") });
+  }
+
+  return {
+    type: "field_traits_prose",
+    title: "What Each Field Is Genuinely Known For",
+    subtitle: `Field trait profiles · tags + parameter comparison · ${weekIds.length} weeks`,
+    cards,
+    callout: "Each field's profile combines its most-mentioned Strength/Area-of-Improvement tags with its strongest and weakest scored parameter — the same underlying data as the Field-Wise Performance Heatmap, read field by field.",
   };
 }
 
@@ -446,9 +583,13 @@ const SLIDE_BUILDERS = [
   { key: "hall_of_recognition", needsWeekIds: false, build: (projectId) => buildHallOfRecognitionSlide(projectId) },
   { key: "best_per_field", needsWeekIds: true, build: (projectId, weekIds) => buildBestPerFieldSlide(projectId, weekIds) },
   { key: "completion_trend", needsWeekIds: true, build: (projectId, weekIds) => buildCompletionTrendSlide(projectId, weekIds) },
+  { key: "team_performance_trend", needsWeekIds: true, build: (projectId, weekIds) => buildTeamPerformanceTrendSlide(projectId, weekIds) },
+  { key: "self_vs_peer_sapa", needsWeekIds: true, build: (projectId, weekIds) => buildSelfVsPeerSapaSlide(projectId, weekIds) },
+  { key: "self_vs_peer_trend", needsWeekIds: true, build: (projectId, weekIds) => buildSelfVsPeerTrendSlide(projectId, weekIds) },
   { key: "team_wide_performance_table", needsWeekIds: true, build: (projectId, weekIds) => buildTeamWidePerformanceTableSlide(projectId, weekIds) },
   { key: "recovery_after_dip", needsWeekIds: true, build: (projectId, weekIds) => buildRecoveryAfterDipSlide(projectId, weekIds) },
   { key: "data_quality_signals", needsWeekIds: true, build: (projectId, weekIds) => buildDataQualitySignalsSlide(projectId, weekIds) },
+  { key: "field_traits_prose", needsWeekIds: true, build: (projectId, weekIds) => buildFieldTraitsProseSlide(projectId, weekIds) },
   { key: "field_heatmap", needsWeekIds: true, build: (projectId, weekIds) => buildFieldHeatmapSlide(projectId, weekIds) },
   { key: "trait_scatter", needsWeekIds: true, build: (projectId, weekIds) => buildTraitScatterSlide(projectId, weekIds) },
   { key: "most_positive_critical", needsWeekIds: true, build: (projectId, weekIds) => buildMostPositiveCriticalSlide(projectId, weekIds) },

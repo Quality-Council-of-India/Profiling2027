@@ -49,12 +49,9 @@ export default function GenerateReportPage() {
               sections) are reused as-is; the data-driven slides in Part 3 are rebuilt from live data.
             </p>
             <p className="text-xs text-amber-700 mt-2 max-w-xl">
-              11 of Part 3's ~15 data slides are auto-generated so far (Hall of Recognition, Every Field's Top
-              Performer, Team-Wide Performance, Recovery After a Dip, Data Quality Signals, Field-Wise Heatmap,
-              Trait Scatter, Most Positive &amp; Most Critical Feedback, CASU Feedback, Strengths &amp; Areas of
-              Improvement, and the Weekly Completion Trend). A few still-manual slides (per-parameter Self vs.
-              Peer alignment, weekly team score trend, and the per-field prose write-ups) appear as a labeled
-              placeholder until built out.
+              All 15 of Part 3's data slides are now auto-generated from live data. PDF export/preview and a
+              diff summary between versions are still on the roadmap — for now, download the generated .pptx
+              and convert it yourself if you need a PDF.
             </p>
           </div>
           <button
