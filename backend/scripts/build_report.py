@@ -30,7 +30,7 @@ from pptx.oxml.ns import qn
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from report_helpers import (
     new_slide, set_title, subtitle, add_text, rect, callout, stat_card,
-    add_table, line_chart, heatmap,
+    add_table, line_chart, heatmap, scatter_chart,
     NAVY, GRAY_TEXT, BODY_BLACK, WHITE, GREEN_LINE, RED, ORANGE,
     MARGIN_L, CONTENT_W, TITLE_FONT, BODY_FONT,
 )
@@ -158,11 +158,133 @@ def render_most_positive_critical(prs, entry):
     return s
 
 
+def render_completion_trend(prs, entry):
+    s = new_slide(prs, 0)
+    set_title(s, entry["title"])
+    subtitle(s, entry["subtitle"])
+    line_chart(
+        s, MARGIN_L, Emu(1750000), CONTENT_W, Emu(3300000),
+        entry["categories"], {"Peer evaluations": entry["peer_values"], "Self evaluations": entry["self_values"]},
+        colors=[NAVY, ORANGE], data_labels=True, label_size=7, y_min=0, y_max=100,
+    )
+    callout(s, "WHAT THIS TELLS US", entry["callout"], top=Emu(5300000), height=Emu(900000))
+    return s
+
+
+def render_team_wide_performance_table(prs, entry):
+    s = new_slide(prs, 0)
+    set_title(s, entry["title"])
+    subtitle(s, entry["subtitle"])
+    headers = entry["headers"]
+    n_cols = len(headers)
+    widths = [0.05, 0.26] + [0.085] * (n_cols - 4) + [0.09, 0.1]
+    col_w = [int(CONTENT_W * w) for w in widths]
+    add_table(s, MARGIN_L, Emu(1700000), col_w, Emu(300000), headers, entry["rows"], font_size=8.5)
+    add_text(s, entry.get("footnote", ""), MARGIN_L, Emu(1700000) + Emu(300000) * (len(entry["rows"]) + 1) + Emu(100000),
+             CONTENT_W, Emu(250000), size=7.5, color=GRAY_TEXT)
+    callout(s, "WHAT THIS TELLS US", entry["callout"], top=Emu(5650000), height=Emu(850000))
+    return s
+
+
+def render_best_per_field(prs, entry):
+    s = new_slide(prs, 0)
+    set_title(s, entry["title"])
+    subtitle(s, entry["subtitle"])
+    col_w = [int(CONTENT_W * w) for w in (0.3, 0.26, 0.2, 0.24)]
+    add_table(s, MARGIN_L, Emu(1700000), col_w, Emu(320000), entry["headers"], entry["rows"], font_size=10)
+    callout(s, "WHAT THIS TELLS US", entry["callout"], top=Emu(5650000), height=Emu(850000))
+    return s
+
+
+def render_data_quality_signals(prs, entry):
+    s = new_slide(prs, 0)
+    set_title(s, entry["title"])
+    subtitle(s, entry["subtitle"])
+    stats = entry["stats"]
+    stat_w = int(CONTENT_W / len(stats)) - Emu(20000)
+    for i, st in enumerate(stats):
+        left = MARGIN_L + (stat_w + Emu(20000)) * i
+        stat_card(s, left, Emu(1550000), stat_w, Emu(1000000), st["value"], st["label"])
+    add_text(s, entry.get("table_heading", ""), MARGIN_L, Emu(2750000), CONTENT_W, Emu(240000),
+             size=10.5, color=ORANGE, bold=True)
+    headers = entry["table_headers"]
+    col_w = [int(CONTENT_W * w) for w in (0.2, 0.16, 0.12, 0.52)]
+    add_table(s, MARGIN_L, Emu(3050000), col_w, Emu(290000), headers, entry["rows"], font_size=9.5)
+    callout(s, "WHAT THIS TELLS US", entry["callout"], top=Emu(5700000), height=Emu(850000))
+    return s
+
+
+def render_trait_scatter(prs, entry):
+    s = new_slide(prs, 0)
+    set_title(s, entry["title"])
+    subtitle(s, entry["subtitle"])
+    points = [tuple(p) for p in entry["points"]]
+    highlights = entry.get("highlights", [])
+    scatter_chart(s, MARGIN_L, Emu(1650000), Emu(6600000), Emu(3550000), points, highlights=highlights,
+                  x_min=0, x_max=100)
+    examples = entry.get("examples", [])
+    ex_left = MARGIN_L + Emu(6800000)
+    ex_w = CONTENT_W - Emu(6800000)
+    ex_h = Emu(1650000)
+    for i, ex in enumerate(examples[:2]):
+        top = Emu(1650000) + ex_h * i
+        add_text(s, ex["name"], ex_left, top, ex_w, Emu(260000), size=11, color=NAVY, bold=True, font=TITLE_FONT)
+        add_text(s, ex["text"], ex_left, top + Emu(280000), ex_w, ex_h - Emu(300000), size=9.5, color=BODY_BLACK)
+    callout(s, "WHAT THIS MEASURES", entry["callout"], top=Emu(5300000), height=Emu(900000))
+    return s
+
+
+def render_casu_feedback(prs, entry):
+    s = new_slide(prs, 0)
+    set_title(s, entry["title"])
+    subtitle(s, entry["subtitle"])
+    cards = entry["cards"]
+    n_cols = 3
+    gap = Emu(150000)
+    card_w = int((CONTENT_W - gap * (n_cols - 1)) / n_cols)
+    card_h = Emu(1300000)
+    top0 = Emu(1650000)
+    for i, c in enumerate(cards[:9]):
+        row, col = divmod(i, n_cols)
+        left = MARGIN_L + (card_w + gap) * col
+        top = top0 + (card_h + Emu(100000)) * row
+        rect(s, left, top, card_w, card_h, fill=WHITE, line=NAVY, line_w=Pt(0.75))
+        add_text(s, f"{c['field']} ({c['member_count']} members)", left + Emu(100000), top + Emu(80000),
+                  card_w - Emu(200000), Emu(300000), size=9.5, color=NAVY, bold=True)
+        add_text(s, c.get("body", ""), left + Emu(100000), top + Emu(380000), card_w - Emu(200000), card_h - Emu(420000),
+                  size=8, color=BODY_BLACK)
+    callout(s, "WHAT THIS TELLS US", entry["callout"], top=Emu(5650000), height=Emu(850000))
+    return s
+
+
+def render_team_tags(prs, entry):
+    s = new_slide(prs, 0)
+    set_title(s, entry["title"])
+    subtitle(s, entry["subtitle"])
+    headers = ["Tag", "Count · %"]
+    col_w_half = [int((CONTENT_W - Emu(200000)) / 2 * w) for w in (0.75, 0.25)]
+    add_text(s, "TOP STRENGTHS", MARGIN_L, Emu(1550000), Emu(5400000), Emu(240000), size=10.5, color=GREEN_LINE, bold=True)
+    add_text(s, "TOP AREAS OF IMPROVEMENT", MARGIN_L + Emu((CONTENT_W - Emu(200000)) / 2) + Emu(200000), Emu(1550000),
+             Emu(5400000), Emu(240000), size=10.5, color=ORANGE, bold=True)
+    add_table(s, MARGIN_L, Emu(1850000), col_w_half, Emu(260000), headers, entry["strengths"][:10], font_size=9)
+    add_table(s, MARGIN_L + int((CONTENT_W - Emu(200000)) / 2) + Emu(200000), Emu(1850000), col_w_half, Emu(260000),
+              headers, entry["weaknesses"][:10], font_size=9)
+    callout(s, "WHAT THIS TELLS US", entry["callout"], top=Emu(5650000), height=Emu(850000))
+    return s
+
+
 RENDERERS = {
     "hall_of_recognition": render_hall_of_recognition,
     "recovery_after_dip": render_recovery_after_dip,
     "field_heatmap": render_field_heatmap,
     "most_positive_critical": render_most_positive_critical,
+    "completion_trend": render_completion_trend,
+    "team_wide_performance_table": render_team_wide_performance_table,
+    "best_per_field": render_best_per_field,
+    "data_quality_signals": render_data_quality_signals,
+    "trait_scatter": render_trait_scatter,
+    "casu_feedback": render_casu_feedback,
+    "team_tags": render_team_tags,
 }
 
 
