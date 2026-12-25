@@ -203,4 +203,6 @@ export const reportsApi = {
     const blob = await reportsApi.fetchFile(id, format);
     downloadBlob(blob, filename);
   },
+  remove: (id) => api.delete(`/reports/${id}`),
+  removeAll: () => api.delete("/reports").then((r) => r.data),
 };

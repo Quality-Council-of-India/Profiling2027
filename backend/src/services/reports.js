@@ -79,6 +79,22 @@ export async function listReports(projectId) {
   return reports;
 }
 
+/** Deletes a single report version. Returns false if it didn't exist (already deleted, or not this project's). */
+export async function deleteReport(projectId, reportId) {
+  const result = await prisma.generatedReport.deleteMany({
+    where: { id: reportId, project_id: projectId },
+  });
+  return result.count > 0;
+}
+
+/** Clears every report version for this project — e.g. to start a clean version history after a methodology fix. Returns how many were removed. */
+export async function deleteAllReports(projectId) {
+  const result = await prisma.generatedReport.deleteMany({
+    where: { project_id: projectId },
+  });
+  return result.count;
+}
+
 export async function getReportSpec(projectId, reportId) {
   const report = await prisma.generatedReport.findFirst({
     where: { id: reportId, project_id: projectId },
