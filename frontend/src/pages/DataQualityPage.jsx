@@ -228,6 +228,7 @@ function PersonBadge({ user }) {
 }
 
 function FlagRow({ f, expanded, onToggle }) {
+  const [showConverse, setShowConverse] = useState(false);
   const activeSignals = Object.entries(f.signals).filter(([, v]) => v);
   return (
     <div className="border border-slate-200 rounded-lg p-3">
@@ -295,6 +296,49 @@ function FlagRow({ f, expanded, onToggle }) {
             <span className="italic">"{f.improvement_suggestion || "—"}"</span>
           </div>
           <div className="text-slate-400">Submitted {new Date(f.submitted_at).toLocaleString()}</div>
+          {f.converse && (
+            <div className="pt-1">
+              <button
+                onClick={(e) => { e.stopPropagation(); setShowConverse((v) => !v); }}
+                className="text-nav font-medium hover:underline"
+              >
+                {showConverse ? "Hide" : "Show"} the converse evaluation ({f.evaluatee.name} → {f.evaluator.name})
+              </button>
+              {showConverse && (
+                <div className="mt-2 pt-2.5 border-t border-dashed border-slate-200 space-y-2.5">
+                  <div className="flex items-center gap-1.5 text-sm">
+                    <PersonBadge user={f.evaluatee} />
+                    <span className="text-slate-400">→</span>
+                    <PersonBadge user={f.evaluator} />
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1">
+                    {PARAM_FIELDS.map((p) => (
+                      <div key={p.key} className="flex justify-between gap-2">
+                        <span className="text-slate-400">{p.label}</span>
+                        <span className="font-medium tabular-nums text-slate-700">{f.converse.scores[p.key]}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Strengths: </span>
+                    {f.converse.strengths_tags.length ? f.converse.strengths_tags.join(", ") : <span className="text-slate-300">none</span>}
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Areas of improvement: </span>
+                    {f.converse.weakness_tags.length ? f.converse.weakness_tags.join(", ") : <span className="text-slate-300">none</span>}
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Improvement suggestion: </span>
+                    <span className="italic">"{f.converse.improvement_suggestion || "—"}"</span>
+                  </div>
+                  <div className="text-slate-400">
+                    Trajectory: {TRAJECTORY_LABELS[f.converse.trajectory] || f.converse.trajectory} · Submitted{" "}
+                    {new Date(f.converse.submitted_at).toLocaleString()}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -311,25 +355,32 @@ function CalcGuide() {
       {show && (
         <div className="mt-2 text-xs text-slate-600 bg-blue-50 border border-blue-100 rounded-lg p-3 space-y-1.5">
           <p>
-            An evaluation is flagged when at least one of 3 "strong" signals fires: all 7 quantitative parameters
-            given the same value AND that value is 1 or 2 (a perfectly flat score at the bottom of the scale); a
-            strength tag and a weakness tag selected together that describe the exact same underlying thing from
-            opposite directions (e.g. "Manages work efficiently and consistently meets deadlines" and "Needs to
-            improve time management and meet deadlines" in the same submission); or an extreme total score (≤10 or
-            ≥46 out of 49) paired with a trajectory claim in the opposite direction ("Improved" at the floor, or
-            "Declined" at the ceiling). These signals are generic to any evaluation — switch "Evaluation type" above
-            to check Self-Evaluations the same way.
+            An evaluation is flagged when at least one of 4 "strong" signals fires: all 7 quantitative parameters
+            given the same value AND that value is 5 or below (a flat score anywhere from the floor up through
+            5 — a flat 6 or 7 is excluded, since that's just an ordinary way to say "excellent across the board"
+            and is far too common, about 36% of real submissions, to mean anything by itself); a strength tag and
+            a weakness tag selected together that describe the exact same underlying thing from opposite
+            directions (e.g. "Manages work efficiently and consistently meets deadlines" and "Needs to improve
+            time management and meet deadlines" in the same submission); an extreme total score (≤10 or ≥46 out
+            of 49) paired with a trajectory claim in the opposite direction ("Improved" at the floor, or
+            "Declined" at the ceiling); or, for peer evaluations only, "Identical Mutual Feedback" — the same
+            week's reverse evaluation (the person being evaluated evaluating back) matching on all 7 scores and
+            both full tag sets. These signals are generic to any evaluation — switch "Evaluation type" above
+            to check Self-Evaluations the same way (identical mutual feedback doesn't apply there, since a
+            self-evaluation has no "other direction" to compare against).
           </p>
           <p>
             A non-substantive improvement suggestion ("Kk", "Nothing", "-") never triggers a flag on its own — it's
             far too common on its own (roughly 46% of all real submissions) to mean anything by itself, since
             plenty of people genuinely have nothing critical to add. It's only shown as corroborating context once
-            one of the 3 strong signals above has already fired.
+            one of the 4 strong signals above has already fired.
           </p>
           <p>
-            This is a review list, calibrated against this project's real Week 1-5 data to flag about 6.7% of real
-            submissions — broad enough to catch genuine cases without being unreviewable. Nothing here is
-            auto-corrected, hidden, or excluded from anyone's score.
+            This is a review list, calibrated against this project's real data: flat scores (1-5) account for about
+            16% of submissions, contradictory tag pairs about 4.6%, the extreme-score/trajectory mismatch about
+            0.2%, and identical mutual feedback a handful of real pairs each cycle — together flagging roughly a
+            fifth of all peer evaluations, broad enough to catch genuine cases without being unreviewable. Nothing
+            here is auto-corrected, hidden, or excluded from anyone's score.
           </p>
         </div>
       )}
