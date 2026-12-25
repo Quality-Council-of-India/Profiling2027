@@ -159,11 +159,15 @@ export async function getDataQualityFlags(projectId, weekId, evalType = "peer", 
     const mirrorRows = await prisma.evaluation.findMany({
       where: { eval_type: "peer", week: { project_id: projectId, ...(weekId ? { id: weekId } : {}) } },
       select: {
+        id: true,
         week_id: true,
         evaluator_id: true,
         evaluatee_id: true,
         strengths_tags: true,
         weakness_tags: true,
+        improvement_suggestion: true,
+        trajectory: true,
+        submitted_at: true,
         ...Object.fromEntries(PARAM_FIELDS.map((p) => [p.key, true])),
       },
     });
@@ -208,6 +212,21 @@ export async function getDataQualityFlags(projectId, weekId, evalType = "peer", 
         junkSuggestion: signals.junkSuggestion,
       },
       strongSignalCount,
+      // The converse direction's own evaluation — only attached when the
+      // identicalMutualFeedback signal actually fired, so the Data
+      // Quality tab can show "the other side" (e.g. Riya -> Nitish) right
+      // on this row without a second lookup or a filter round-trip.
+      converse: signals.identicalMutualFeedback
+        ? {
+            id: mirror.id,
+            scores: Object.fromEntries(PARAM_FIELDS.map((p) => [p.key, mirror[p.key]])),
+            strengths_tags: mirror.strengths_tags,
+            weakness_tags: mirror.weakness_tags,
+            improvement_suggestion: mirror.improvement_suggestion,
+            trajectory: mirror.trajectory,
+            submitted_at: mirror.submitted_at,
+          }
+        : null,
     });
   }
 
@@ -228,17 +247,23 @@ export async function getDataQualityFlags(projectId, weekId, evalType = "peer", 
  * rather than silently inflating the instance count.
  */
 export async function getIdenticalMutualFeedbackSummary(projectId, weekIds) {
-  const rows = await prisma.evaluation.findMany({
-    where: { eval_type: "peer", week_id: { in: weekIds }, week: { project_id: projectId } },
-    select: {
-      week_id: true,
-      evaluator_id: true,
-      evaluatee_id: true,
-      strengths_tags: true,
-      weakness_tags: true,
-      ...Object.fromEntries(PARAM_FIELDS.map((p) => [p.key, true])),
-    },
-  });
+  const [rows, weeks] = await Promise.all([
+    prisma.evaluation.findMany({
+      where: { eval_type: "peer", week_id: { in: weekIds }, week: { project_id: projectId } },
+      select: {
+        week_id: true,
+        evaluator_id: true,
+        evaluatee_id: true,
+        strengths_tags: true,
+        weakness_tags: true,
+        improvement_suggestion: true,
+        trajectory: true,
+        ...Object.fromEntries(PARAM_FIELDS.map((p) => [p.key, true])),
+      },
+    }),
+    prisma.week.findMany({ where: { id: { in: weekIds }, project_id: projectId }, select: { id: true, label: true } }),
+  ]);
+  const weekLabel = new Map(weeks.map((w) => [w.id, w.label]));
 
   const rowIndex = new Map();
   for (const r of rows) rowIndex.set(`${r.week_id}_${r.evaluator_id}_${r.evaluatee_id}`, r);
@@ -257,7 +282,24 @@ export async function getIdenticalMutualFeedbackSummary(projectId, weekIds) {
     if (!isIdentical) continue;
     seenPairWeeks.add(pairWeekKey);
     const pairKey = `${Math.min(row.evaluator_id, row.evaluatee_id)}_${Math.max(row.evaluator_id, row.evaluatee_id)}`;
-    byPair.set(pairKey, (byPair.get(pairKey) || 0) + 1);
+    if (!byPair.has(pairKey)) byPair.set(pairKey, []);
+    // "A" is whichever side of the pair is the lower user id, kept
+    // consistent across weeks so the instance list always lines up with
+    // the same userA/userB the pair-level summary reports.
+    const [lowId] = pairKey.split("_").map(Number);
+    const a = row.evaluator_id === lowId ? row : mirror;
+    const b = row.evaluator_id === lowId ? mirror : row;
+    byPair.get(pairKey).push({
+      weekId: row.week_id,
+      weekLabel: weekLabel.get(row.week_id) || null,
+      scores: Object.fromEntries(PARAM_FIELDS.map((p) => [p.key, a[p.key]])),
+      strengths_tags: a.strengths_tags,
+      weakness_tags: a.weakness_tags,
+      aSuggestion: a.improvement_suggestion,
+      aTrajectory: a.trajectory,
+      bSuggestion: b.improvement_suggestion,
+      bTrajectory: b.trajectory,
+    });
   }
 
   const userIds = [...new Set([...byPair.keys()].flatMap((k) => k.split("_").map(Number)))];
@@ -265,13 +307,18 @@ export async function getIdenticalMutualFeedbackSummary(projectId, weekIds) {
   const nameById = Object.fromEntries(users.map((u) => [u.id, u.name]));
 
   const pairs = [...byPair.entries()]
-    .map(([key, weeksMatched]) => {
+    .map(([key, instances]) => {
       const [a, b] = key.split("_").map(Number);
-      return { userA: nameById[a] || null, userB: nameById[b] || null, weeksMatched };
+      return {
+        userA: nameById[a] || null,
+        userB: nameById[b] || null,
+        weeksMatched: instances.length,
+        instances: instances.sort((x, y) => (x.weekLabel || "").localeCompare(y.weekLabel || "")),
+      };
     })
     .sort((x, y) => y.weeksMatched - x.weeksMatched);
 
-  const instanceCount = [...byPair.values()].reduce((a, b) => a + b, 0);
+  const instanceCount = pairs.reduce((a, p) => a + p.weeksMatched, 0);
   return {
     instanceCount,
     pairCount: byPair.size,

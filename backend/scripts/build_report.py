@@ -27,6 +27,45 @@ from pptx.util import Emu, Pt
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.oxml.ns import qn
+from pptx.opc.packuri import PackURI
+from pptx.parts.presentation import PresentationPart
+
+
+def _gap_safe_next_slide_partname(self):
+    """Replacement for PresentationPart._next_slide_partname (python-pptx
+    1.0.2), which has a real bug this script hits every time it runs.
+
+    The stock implementation computes the next slide partname purely from
+    `len(sldIdLst) + 1` -- the CURRENT NUMBER OF SLIDES, not the highest
+    slideN.xml partname actually in use anywhere in the package. That's
+    only safe as long as slides are purely appended. _remove_slide below
+    deletes a contiguous block of old slide parts from the middle of the
+    deck (originally slide10.xml..slide24.xml) while the closing "Thank
+    You" slide (slide25.xml) survives, further down the slide list. After
+    that removal `len(sldIdLst)` drops from 25 to 10, so the stock method
+    starts counting new slide partnames again from 11 -- and by the 15th
+    new slide added, `len(sldIdLst) + 1` reaches 25, exactly colliding
+    with the still-present Thank You slide's partname. python-pptx then
+    writes two different slide parts under the identical zip entry name;
+    different readers resolve that ambiguity differently (PowerPoint keeps
+    one, LibreOffice can render both), which is exactly the "one slide
+    missing in the .pptx, one slide duplicated in the exported PDF" bug
+    this fixes. This version instead computes one past the TRUE highest
+    "slideN.xml" partname anywhere in the package, so it's correct
+    regardless of any gap a prior removal left behind.
+    """
+    highest = 0
+    for part in self.package.iter_parts():
+        partname = str(part.partname)
+        if not partname.startswith("/ppt/slides/slide"):
+            continue
+        digits = partname[len("/ppt/slides/slide"):].split(".", 1)[0]
+        if digits.isdigit():
+            highest = max(highest, int(digits))
+    return PackURI("/ppt/slides/slide%d.xml" % (highest + 1))
+
+
+PresentationPart._next_slide_partname = property(_gap_safe_next_slide_partname)
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from report_helpers import (
