@@ -34,6 +34,25 @@ export default function GenerateReportPage() {
     },
   });
 
+  const clearAllMutation = useMutation({
+    mutationFn: () => reportsApi.removeAll(),
+    onSuccess: () => {
+      setJustGeneratedId(null);
+      queryClient.invalidateQueries({ queryKey: ["generatedReports"] });
+    },
+  });
+
+  const handleClearAll = () => {
+    const count = reportsQuery.data?.reports.length ?? 0;
+    if (
+      window.confirm(
+        `Delete all ${count} generated report version${count === 1 ? "" : "s"}? This only removes the stored versions here — it doesn't change any evaluation or score data. This can't be undone.`,
+      )
+    ) {
+      clearAllMutation.mutate();
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -78,7 +97,24 @@ export default function GenerateReportPage() {
       </Card>
 
       <Card className="p-5">
-        <h2 className="text-sm font-semibold text-slate-800 mb-3">Version history</h2>
+        <div className="flex items-center justify-between gap-3 mb-3">
+          <h2 className="text-sm font-semibold text-slate-800">Version history</h2>
+          {reportsQuery.data?.reports.length > 0 && (
+            <button
+              type="button"
+              onClick={handleClearAll}
+              disabled={clearAllMutation.isPending}
+              className="text-xs font-medium text-red-600 hover:underline disabled:opacity-60"
+            >
+              {clearAllMutation.isPending ? "Clearing…" : "Clear all history"}
+            </button>
+          )}
+        </div>
+        {clearAllMutation.isError && (
+          <div className="mb-3">
+            <ErrorBanner message="Failed to clear report history — try again." />
+          </div>
+        )}
         {reportsQuery.isLoading ? (
           <Spinner />
         ) : reportsQuery.isError ? (
@@ -106,6 +142,7 @@ export default function GenerateReportPage() {
                     hasEarlierVersion={i < reportsQuery.data.reports.length - 1}
                     onPreview={() => setPreviewReport(r)}
                     onDiff={() => setDiffReport(r)}
+                    onDeleted={() => queryClient.invalidateQueries({ queryKey: ["generatedReports"] })}
                   />
                 ))}
               </tbody>
@@ -124,8 +161,9 @@ export default function GenerateReportPage() {
   );
 }
 
-function ReportRow({ report, highlighted, hasEarlierVersion, onPreview, onDiff }) {
+function ReportRow({ report, highlighted, hasEarlierVersion, onPreview, onDiff, onDeleted }) {
   const [downloadingFormat, setDownloadingFormat] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState(null);
 
   const handleDownload = async (format) => {
@@ -138,6 +176,21 @@ function ReportRow({ report, highlighted, hasEarlierVersion, onPreview, onDiff }
       setError("Download failed");
     } finally {
       setDownloadingFormat(null);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!window.confirm(`Delete this version (${report.title}, generated ${formatDate(report.created_at)})? This can't be undone.`)) {
+      return;
+    }
+    setDeleting(true);
+    setError(null);
+    try {
+      await reportsApi.remove(report.id);
+      onDeleted();
+    } catch {
+      setError("Delete failed");
+      setDeleting(false);
     }
   };
 
@@ -176,9 +229,17 @@ function ReportRow({ report, highlighted, hasEarlierVersion, onPreview, onDiff }
           onClick={onDiff}
           disabled={!hasEarlierVersion}
           title={hasEarlierVersion ? undefined : "No earlier version to compare against"}
-          className="text-xs font-medium text-nav hover:underline disabled:opacity-40 disabled:no-underline disabled:cursor-not-allowed"
+          className="text-xs font-medium text-nav hover:underline disabled:opacity-40 disabled:no-underline disabled:cursor-not-allowed mr-3"
         >
           Diff
+        </button>
+        <button
+          type="button"
+          onClick={handleDelete}
+          disabled={deleting}
+          className="text-xs font-medium text-red-600 hover:underline disabled:opacity-60"
+        >
+          {deleting ? "Deleting…" : "Delete"}
         </button>
         {error && <span className="text-xs text-red-600 ml-2">{error}</span>}
       </td>

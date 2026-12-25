@@ -5,6 +5,8 @@ import {
   listReports,
   downloadReport,
   getReportDiff,
+  deleteReport,
+  deleteAllReports,
 } from "../services/reports.js";
 
 const generateSchema = z.object({
@@ -70,6 +72,26 @@ export async function diff(req, res, next) {
     const result = await getReportDiff(req.user.project_id, reportId, againstId);
     if (!result) return res.status(404).json({ error: "Report not found" });
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function remove(req, res, next) {
+  try {
+    const reportId = Number(req.params.id);
+    const deleted = await deleteReport(req.user.project_id, reportId);
+    if (!deleted) return res.status(404).json({ error: "Report not found" });
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function removeAll(req, res, next) {
+  try {
+    const count = await deleteAllReports(req.user.project_id);
+    res.json({ deleted: count });
   } catch (err) {
     next(err);
   }
