@@ -1840,17 +1840,17 @@ function IndividualTraitsTable({ people, positive }) {
     <div className="overflow-x-auto">
       <table className="w-full text-xs table-fixed">
         <colgroup>
-          <col className="w-[14%]" />
-          <col className="w-[12%]" />
+          <col className="w-[19%]" />
+          <col className="w-[11%]" />
           <col className="w-[9%]" />
-          <col className="w-[27%]" />
+          <col className="w-[23%]" />
           <col className="w-[38%]" />
         </colgroup>
         <thead>
           <tr className={`text-left border-b ${positive ? "border-green-100" : "border-red-100"}`}>
             <th className="py-1.5 pr-2">Name</th>
             <th className="py-1.5 pr-2">Role</th>
-            <th className="py-1.5 pr-2 text-right">% positive</th>
+            <th className="py-1.5 pr-2 text-center">% positive</th>
             <th className="py-1.5 pr-2">Basis</th>
             <th className="py-1.5">Representative quote</th>
           </tr>
@@ -1858,9 +1858,9 @@ function IndividualTraitsTable({ people, positive }) {
         <tbody>
           {people.map((p) => (
             <tr key={p.id} className="border-b border-slate-50">
-              <td className="py-1.5 pr-2 text-slate-800 truncate">{p.name}</td>
+              <td className="py-1.5 pr-2 text-slate-800" title={p.name}>{p.name}</td>
               <td className="py-1.5 pr-2 text-slate-500 truncate">{ROLE_LABELS[p.role] || p.role}</td>
-              <td className={`py-1.5 pr-2 text-right font-medium ${positive ? "text-green-700" : "text-red-700"}`}>{p.combined}%</td>
+              <td className={`py-1.5 pr-2 text-center font-medium ${positive ? "text-green-700" : "text-red-700"}`}>{p.combined}%</td>
               <td className="py-1.5 pr-2 text-slate-500">{traitBasis(p)}</td>
               <td className="py-1.5 text-slate-600 italic">{traitQuote(p, positive)}</td>
             </tr>
@@ -1954,9 +1954,9 @@ function CompletionTrendChart({ points }) {
   }
   return (
     <ResponsiveContainer width="100%" height={300}>
-      <LineChart data={points} margin={{ bottom: 20 }}>
+      <LineChart data={points} margin={{ top: 5, right: 25, bottom: 20, left: 0 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" />
-        <XAxis dataKey="label" tick={{ fontSize: 10.5 }} interval={0} angle={-35} textAnchor="end" height={55} />
+        <XAxis dataKey="label" tick={{ fontSize: 10.5 }} interval={0} angle={-35} textAnchor="end" height={55} padding={{ right: 15 }} />
         <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} unit="%" />
         <Tooltip />
         <Legend wrapperStyle={{ fontSize: 11 }} />
