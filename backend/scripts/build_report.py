@@ -274,6 +274,15 @@ def render_trait_scatter(prs, entry):
     return s
 
 
+def _casu_pct_tone(pct):
+    # Same thresholds as the live Analytics tab's CASU Feedback card (casuPositivityTone).
+    if pct >= 65:
+        return GREEN_LINE
+    if pct >= 45:
+        return ORANGE
+    return RED
+
+
 def render_casu_feedback(prs, entry):
     s = new_slide(prs, 0)
     set_title(s, entry["title"])
@@ -282,15 +291,29 @@ def render_casu_feedback(prs, entry):
     n_cols = 3
     gap = Emu(150000)
     card_w = int((CONTENT_W - gap * (n_cols - 1)) / n_cols)
-    card_h = Emu(1300000)
+    # Sized so 3 rows + 2 inter-row gaps land clear of the callout box
+    # below (top=5650000) — previously 1300000, which let row 3 run
+    # ~100000 EMU past the callout top and get clipped by it.
+    card_h = Emu(1200000)
+    row_gap = Emu(100000)
     top0 = Emu(1650000)
+    pill_w = Emu(620000)
     for i, c in enumerate(cards[:9]):
         row, col = divmod(i, n_cols)
         left = MARGIN_L + (card_w + gap) * col
-        top = top0 + (card_h + Emu(100000)) * row
+        top = top0 + (card_h + row_gap) * row
         rect(s, left, top, card_w, card_h, fill=WHITE, line=NAVY, line_w=Pt(0.75))
+        pct = c.get("pct")
+        name_w = card_w - Emu(200000) - (pill_w if pct is not None else Emu(0))
         add_text(s, f"{c['field']} ({c['member_count']} members)", left + Emu(100000), top + Emu(80000),
-                  card_w - Emu(200000), Emu(300000), size=9.5, color=NAVY, bold=True)
+                  name_w, Emu(300000), size=9.5, color=NAVY, bold=True)
+        if pct is not None:
+            tone = _casu_pct_tone(pct)
+            pill_left = left + card_w - Emu(100000) - pill_w
+            rect(s, pill_left, top + Emu(75000), pill_w, Emu(260000), fill=WHITE, line=tone, line_w=Pt(1),
+                 shape=MSO_SHAPE.ROUNDED_RECTANGLE)
+            add_text(s, f"{pct}% positive", pill_left, top + Emu(75000), pill_w, Emu(260000),
+                      size=7.5, color=tone, bold=True, align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE)
         add_text(s, c.get("body", ""), left + Emu(100000), top + Emu(380000), card_w - Emu(200000), card_h - Emu(420000),
                   size=8, color=BODY_BLACK)
     callout(s, "WHAT THIS TELLS US", entry["callout"], top=Emu(5650000), height=Emu(850000))
